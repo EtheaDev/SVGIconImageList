@@ -111,6 +111,7 @@ type
     FImageChangeLink: TChangeLink;
     FFixedColor: TColor;
     FGrayScale: Boolean;
+    FGrayIfDisabled: Boolean;
     FApplyFixedColorToRootOnly: Boolean;
     procedure SetCenter(Value: Boolean);
     procedure SetProportional(Value: Boolean);
@@ -122,6 +123,7 @@ type
     procedure ImageListChange(Sender: TObject);
     procedure SetFixedColor(const Value: TColor);
     procedure SetGrayScale(const Value: Boolean);
+    procedure SetGrayIfDisabled(const Value: Boolean);
     procedure SetApplyFixedColorToRootOnly(const Value: Boolean);
     function GetInheritedFixedColor: TColor;
     function GetInheritedApplyToRootOnly: Boolean;
@@ -146,6 +148,7 @@ type
     function IsImageNameStored: Boolean;
     {$ENDIF}
     function IsImageIndexStored: Boolean;
+    procedure CMEnabledChanged(var Message: TMessage); message CM_ENABLEDCHANGED;
   protected
     procedure UpdateImageName; virtual;
     {$IFDEF D10_4+}
@@ -337,6 +340,7 @@ type
     ///   Default is False.
     /// </value>
     property GrayScale: Boolean read FGrayScale write SetGrayScale default False;
+    property GrayIfDisabled: Boolean read FGrayIfDisabled write FGrayIfDisabled default false;
     property Align;
     property Anchors;
     property Constraints;
@@ -531,6 +535,7 @@ begin
   {$ENDIF}
   FFixedColor := SVG_INHERIT_COLOR;
   FGrayScale := False;
+  FGrayIfDisabled := False;
   //ParentBackground := True;
   FImageChangeLink := TChangeLink.Create;
   FImageChangeLink.OnChange := ImageListChange;
@@ -644,6 +649,12 @@ end;
 function TSVGIconImage.GetSVGText: string;
 begin
   Result := SVG.Source;
+end;
+
+procedure TSVGIconImage.CMEnabledChanged(var Message: TMessage);
+begin
+  if FGrayIfDisabled then GrayScale:=not Enabled;
+  inherited;
 end;
 
 procedure TSVGIconImage.ImageListChange(Sender: TObject);
@@ -955,6 +966,15 @@ begin
     FGrayScale := Value;
     if FGrayScale then
       FixedColor := SVG_INHERIT_COLOR;
+    Repaint;
+  end;
+end;
+
+procedure TSVGIconImage.SetGrayIfDisabled(const Value: Boolean);
+begin
+  if Value <> FGrayIfDisabled then
+  begin
+    FGrayIfDisabled := Value;
     Repaint;
   end;
 end;
