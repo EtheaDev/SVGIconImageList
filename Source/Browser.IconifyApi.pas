@@ -367,8 +367,16 @@ end;
 
 class function TIconifyApi.IconsDataUrl(const AHost, APrefix,
   ANames: string): string;
+var
+  LNames: TArray<string>;
 begin
-  Result := Format('%s%s.json?icons=%s', [AHost, APrefix, ANames]);
+  //Each part encoded, as in SearchUrl and CollectionUrl: a reserved character
+  //would corrupt the URL. The commas between the names stay literal.
+  LNames := ANames.Split([',']);
+  for var I := 0 to High(LNames) do
+    LNames[I] := TNetEncoding.URL.Encode(LNames[I]);
+  Result := Format('%s%s.json?icons=%s', [AHost, TNetEncoding.URL.Encode(APrefix),
+    string.Join(',', LNames)]);
 end;
 
 class function TIconifyApi.ParseIconsData(const AJson: string;

@@ -388,6 +388,12 @@ type
     /// </summary>
     [Test]
     procedure ParseIconsData_Aliases_AreTransformed;
+    /// <summary>
+    ///  Regression. Prefix and names were not URL-encoded: a reserved
+    ///  character ('&amp;', '#') cut the query short.
+    /// </summary>
+    [Test]
+    procedure IconsDataUrl_EncodesPrefixAndNames;
 
     /// <summary>
     ///  Regression. Query and prefix were not URL-encoded: a search with
@@ -1178,6 +1184,12 @@ procedure TIconifyApiTests.IconsDataUrl_AsksTheIconsOfOneSet;
 begin
   Assert.AreEqual('https://api.iconify.design/mdi.json?icons=home,home-outline',
     TIconifyApi.IconsDataUrl('https://api.iconify.design/', 'mdi', 'home,home-outline'));
+end;
+
+procedure TIconifyApiTests.IconsDataUrl_EncodesPrefixAndNames;
+begin
+  Assert.AreEqual('https://api.iconify.design/a%26b.json?icons=c%23d,e%26f',
+    TIconifyApi.IconsDataUrl('https://api.iconify.design/', 'a&b', 'c#d,e&f'));
 end;
 
 procedure TIconifyApiTests.ParseIconsData_BuildsTheSvgOfEveryIcon;
