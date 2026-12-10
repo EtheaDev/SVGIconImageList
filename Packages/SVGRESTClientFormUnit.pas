@@ -128,6 +128,8 @@ uses
   WinApi.ShellAPI
   , Vcl.Themes
   , System.Math
+  , System.UITypes
+  , System.Generics.Collections
   , SVGIconImageListBase
   , SVGIconUtils
   //WARNING: you must define this directive to use this unit outside the IDE
@@ -138,6 +140,9 @@ uses
 {$ENDIF}
   ;
 
+
+resourcestring
+  ICONS_NOT_DOWNLOADED = 'Downloaded %d of %d icons.'+sLineBreak+'%s';
 
 var
   SearchSavedBounds: TRect = (Left: 0; Top: 0; Right: 0; Bottom: 0);
@@ -252,32 +257,49 @@ var
   LName: string;
   LSvgString: string;
   LStringStream: TStringStream;
-  LIndex: Integer;
+  LCount: Integer;
   LIcons: TArray<string>;
+  LSvgIcons: TDictionary<string, string>;
+  LError: string;
 begin
-  LIndex := 0;
+  LCount := 0;
+  LError := '';
   Screen.Cursor := crHourglass;
   try
     FSearchList.ClearIcons;
     LIcons := GetIconList();
+    //A search returns at least 32 icons, a collection all of its icons
+    if Length(LIcons) > MaxIconsEdit.Value then
+      SetLength(LIcons, MaxIconsEdit.Value);
 
-    for LName in LIcons do
-    begin
-      if LIndex > MaxIconsEdit.Value then
-        Break;
-      LSvgString := FIconify.Download(LName);
-      LStringStream := TStringStream.Create(LSvgString, TEncoding.UTF8);
-      try
-        AddImage(LStringStream, LName);
-      finally
-        LStringStream.Free;
+    LSvgIcons := TDictionary<string, string>.Create;
+    try
+      //One request for each icon set, not for each icon: the API stops a
+      //burst of single downloads after a few tens of icons (HTTP 429)
+      LError := FIconify.DownloadIcons(LIcons, LSvgIcons);
+      for LName in LIcons do
+      begin
+        if not LSvgIcons.TryGetValue(LName, LSvgString) then
+          Continue;
+        LStringStream := TStringStream.Create(LSvgString, TEncoding.UTF8);
+        try
+          AddImage(LStringStream, LName);
+        finally
+          LStringStream.Free;
+        end;
+        Inc(LCount);
       end;
-      Inc(LIndex);
+    finally
+      LSvgIcons.Free;
     end;
     BuildList(SearchView, FSearchList);
   finally
     Screen.Cursor := crDefault;
   end;
+  //The icons downloaded are shown anyway
+  if LError <> '' then
+    MessageDlg(Format(ICONS_NOT_DOWNLOADED, [LCount, Length(LIcons), LError]),
+      mtWarning, [mbOK], 0);
 end;
 
 procedure TSVGRESTClientSearchForm.CollectionsComboChange(Sender: TObject);

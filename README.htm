@@ -112,7 +112,7 @@ pre.mermaid{
 }
 </style>
 <h1 id="svgiconimagelist">SVGIconImageList</h1>
-<!-- raw HTML omitted -->
+<!-- badges -->
 <p><a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-green.svg" alt="License: Apache" /></a>
 <a href="https://github.com/EtheaDev/SvgIconImageList/releases"><img src="https://img.shields.io/github/v/release/EtheaDev/SvgIconImageList?label=release&amp;color=blue" alt="Latest release" /></a>
 <a href="https://www.embarcadero.com/products/delphi"><img src="https://img.shields.io/badge/Delphi-XE3%2B-e62329.svg" alt="Delphi XE3+" /></a>
@@ -212,9 +212,9 @@ pre.mermaid{
 <tr>
 <td align="right">654</td>
 <td align="left">Papirus</td>
-<td align="right">2750ms<!-- raw HTML omitted -->(1)<!-- raw HTML omitted --></td>
+<td align="right">2750ms<sup>(1)</sup></td>
 <td align="right">937ms</td>
-<td align="right">1266ms<!-- raw HTML omitted -->(1)<!-- raw HTML omitted --></td>
+<td align="right">1266ms<sup>(1)</sup></td>
 </tr>
 <tr>
 <td align="right">5366</td>
@@ -226,7 +226,7 @@ pre.mermaid{
 </tbody>
 </table>
 <p>As you can see, the engines perform differently depending on the icons and their complexity.</p>
-<p><!-- raw HTML omitted -->(1)<!-- raw HTML omitted -->Notice that Image32 and Skia4Delphi are the only engines capable of rendering blur effect (that is always slow to calculate): this is the reason of “slow” performance to render Papirus icons that contains blur effect.</p>
+<p><sup>(1)</sup>Notice that Image32 and Skia4Delphi are the only engines capable of rendering blur effect (that is always slow to calculate): this is the reason of “slow” performance to render Papirus icons that contains blur effect.</p>
 <p><strong>Sample image of VCL version</strong></p>
 <p><img src="./Demo/Images/Sample.jpg" alt="Sample.jpg" /></p>
 <p><strong>Sample image of FMX (Windows) version</strong></p>
@@ -256,6 +256,15 @@ Notice that those components are “specific” of SVGMagic Library, because the
 <p><img src="./Demo/Images/SupportingDelphi.jpg" alt="Delphi 13 Support" /></p>
 <p>Related links: <a href="https://www.embarcadero.com">embarcadero.com</a> - <a href="https://learndelphi.org">learndelphi.org</a></p>
 <h3 id="release-notes">RELEASE NOTES</h3>
+<p>10 Dec 2026 - version 4.8.3</p>
+<ul>
+<li>Added GrayIfDisabled property to TSVGIconImage (VCL): the icon is drawn in grayscale when the control is disabled, GrayScale and FixedColor are not changed (thanks to jrathlev, PR #361)</li>
+<li>Fixed “Search icons from WEB” (issue #360): the icons found are downloaded in a few requests (icon data of every icon set) instead of one request per icon, which was stopped by the rate limit of the iconify.design API (HTTP 429); backup hosts of the API used when the main one does not answer; the icons downloaded are shown also when some of them fail</li>
+<li>Fixed SVGMagic engine: stroke of <code>&lt;rect&gt;</code> centred on the edge of the shape, as for the other shapes (thanks to ijbranch, PR #359)</li>
+<li>Fixed SVGMagic engine: linear and radial gradients without coordinates (x1, y1, x2, y2, cx, cy, r) use the default values of the SVG specification, also when they are inherited from a linked gradient (href)</li>
+<li>Aligned to Image32 ver. 4.9 of 10 Dec 2026 (compatibility fixes for older Delphi versions and non-Windows platforms)</li>
+<li>Added tests to the Test Suite for the new property, the web search and the SVGMagic fixes</li>
+</ul>
 <p>11 Nov 2026 - version 4.8.2</p>
 <ul>
 <li>Compatibility with Delphi 13.2</li>

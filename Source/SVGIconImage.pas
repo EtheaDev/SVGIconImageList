@@ -111,6 +111,7 @@ type
     FImageChangeLink: TChangeLink;
     FFixedColor: TColor;
     FGrayScale: Boolean;
+    FGrayIfDisabled: Boolean;
     FApplyFixedColorToRootOnly: Boolean;
     procedure SetCenter(Value: Boolean);
     procedure SetProportional(Value: Boolean);
@@ -122,6 +123,7 @@ type
     procedure ImageListChange(Sender: TObject);
     procedure SetFixedColor(const Value: TColor);
     procedure SetGrayScale(const Value: Boolean);
+    procedure SetGrayIfDisabled(const Value: Boolean);
     procedure SetApplyFixedColorToRootOnly(const Value: Boolean);
     function GetInheritedFixedColor: TColor;
     function GetInheritedApplyToRootOnly: Boolean;
@@ -337,6 +339,16 @@ type
     ///   Default is False.
     /// </value>
     property GrayScale: Boolean read FGrayScale write SetGrayScale default False;
+
+    /// <summary>
+    ///   When True, the SVG is rendered in grayscale while the control is
+    ///   disabled (Enabled = False). GrayScale and FixedColor are left as they
+    ///   are: enabling the control again shows the icon as before.
+    /// </summary>
+    /// <value>
+    ///   Default is False.
+    /// </value>
+    property GrayIfDisabled: Boolean read FGrayIfDisabled write SetGrayIfDisabled default False;
     property Align;
     property Anchors;
     property Constraints;
@@ -531,6 +543,7 @@ begin
   {$ENDIF}
   FFixedColor := SVG_INHERIT_COLOR;
   FGrayScale := False;
+  FGrayIfDisabled := False;
   //ParentBackground := True;
   FImageChangeLink := TChangeLink.Create;
   FImageChangeLink.OnChange := ImageListChange;
@@ -784,7 +797,10 @@ begin
       LSVG.FixedColor := GetInheritedFixedColor;
       LSVG.ApplyFixedColorToRootOnly := GetInheritedApplyToRootOnly;
     end;
-    LSVG.GrayScale := FGrayScale;
+    //GrayIfDisabled is applied here, not by changing GrayScale when Enabled
+    //changes: SetGrayScale resets FixedColor, and both are streamed
+    //(TControl already invalidates the control on CM_ENABLEDCHANGED)
+    LSVG.GrayScale := FGrayScale or (FGrayIfDisabled and not Enabled);
     if FStretch or not Assigned(FImageList) then
     begin
       LWidth := Width;
@@ -955,6 +971,15 @@ begin
     FGrayScale := Value;
     if FGrayScale then
       FixedColor := SVG_INHERIT_COLOR;
+    Repaint;
+  end;
+end;
+
+procedure TSVGIconImage.SetGrayIfDisabled(const Value: Boolean);
+begin
+  if Value <> FGrayIfDisabled then
+  begin
+    FGrayIfDisabled := Value;
     Repaint;
   end;
 end;

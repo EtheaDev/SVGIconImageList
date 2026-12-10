@@ -300,7 +300,7 @@ Automated tests (DUnitX, Delphi 13) are in `Test/`, laid out like KittoX's test 
 - `Test/Projects/D13/EngineConfigCheck` - builds the library with `PreferNativeSvgSupport` defined and checks the global factory renders
 - Sources in `Test/Source`, reports (NUnit XML) in `Test/Bin/<platform>/<config>`
 - Rendering is checked with pixel probes (`SVGTestUtils`): render to a 32-bit bitmap on a known background, read the pixel
-- Known third-party issues are kept as `[Ignore]` tests (e.g. SVGMagic draws the stroke of `<rect>` inset)
+- Known third-party issues are kept as `[Ignore]` tests until fixed; fixes made here to the bundled SVGMagic library are pinned by `TSVGMagicLibraryFixTests` (e.g. `<rect>` drawn as a path, so its stroke is centred on the edge)
 
 Manual/visual test projects are in `ManualTest/`.
 

@@ -97,6 +97,7 @@ implementation
 
 uses
   FMX.ImageSVG
+  , System.Generics.Collections
   {$IFDEF FMX_Image32_SVGEngine}
   , Img32.SVG.Core
   {$ENDIF}
@@ -107,6 +108,9 @@ uses
   , Winapi.Windows
   {$ENDIF}
   ;
+
+resourcestring
+  ICONS_NOT_DOWNLOADED = 'Downloaded %d of %d icons.'+sLineBreak+'%s';
 
 var
   SearchSavedBounds: TRect = (Left: 0; Top: 0; Right: 0; Bottom: 0);
@@ -225,27 +229,43 @@ procedure TSVGRESTClientSearchForm.SearchButtonClick(Sender: TObject);
 var
   LName: string;
   LSvgString: string;
-  LIndex: Integer;
+  LCount: Integer;
   LIcons: TArray<string>;
+  LSvgIcons: TDictionary<string, string>;
+  LError: string;
 begin
-  LIndex := 0;
+  LCount := 0;
+  LError := '';
   SearchButton.Cursor := crHourGlass;
   try
     FSearchList.ClearIcons;
     LIcons := GetIconList();
+    //A search returns at least 32 icons, a collection all of its icons
+    if Length(LIcons) > Round(MaxIconsEdit.Value) then
+      SetLength(LIcons, Round(MaxIconsEdit.Value));
 
-    for LName in LIcons do
-    begin
-      if LIndex > MaxIconsEdit.Value then
-        Break;
-      LSvgString := FIconify.Download(LName);
-      FSearchList.AddIcon(LSvgString, LName);
-      Inc(LIndex);
+    LSvgIcons := TDictionary<string, string>.Create;
+    try
+      //One request for each icon set, not for each icon: the API stops a
+      //burst of single downloads after a few tens of icons (HTTP 429)
+      LError := FIconify.DownloadIcons(LIcons, LSvgIcons);
+      for LName in LIcons do
+      begin
+        if not LSvgIcons.TryGetValue(LName, LSvgString) then
+          Continue;
+        FSearchList.AddIcon(LSvgString, LName);
+        Inc(LCount);
+      end;
+    finally
+      LSvgIcons.Free;
     end;
     UpdateSVGIconListView(SearchView);
   finally
     SearchButton.Cursor := crDefault;
   end;
+  //The icons downloaded are shown anyway
+  if LError <> '' then
+    ShowMessage(Format(ICONS_NOT_DOWNLOADED, [LCount, Length(LIcons), LError]));
 end;
 
 procedure TSVGRESTClientSearchForm.SearchEditTyping(Sender: TObject);

@@ -835,16 +835,14 @@ begin
         pX1 := TWSVGMeasure<Single>.Create(Self, m_pOptions, False);
 
         // read gradient start x position
-        if (not pX1.Read(C_SVG_Prop_X1, pNode)) then
+        // SVGIconImageList 2026-12-09: an omitted coordinate is not added as a 0 value, so that
+        // the rasterizer can take it from a linked gradient, or apply the default value of SVG
+        // (x2 is 100%, where 0 gave an empty gradient vector, drawn as a plain color)
+        if (pX1.Read(C_SVG_Prop_X1, pNode)) then
         begin
-            // set default value if position was omitted
-            pX1.ItemName    := C_SVG_Prop_X1;
-            pX1.MeasureUnit := IEUnit.IE_UN_None;
-            pX1.Value       := 0.0;
+            m_pProperties.Add(pX1);
+            pX1 := nil;
         end;
-
-        m_pProperties.Add(pX1);
-        pX1 := nil;
     finally
         pX1.Free;
     end;
@@ -855,16 +853,14 @@ begin
         pY1 := TWSVGMeasure<Single>.Create(Self, m_pOptions, False);
 
         // read y position
-        if (not pY1.Read(C_SVG_Prop_Y1, pNode)) then
+        // SVGIconImageList 2026-12-09: an omitted coordinate is not added as a 0 value, so that
+        // the rasterizer can take it from a linked gradient, or apply the default value of SVG
+        // (x2 is 100%, where 0 gave an empty gradient vector, drawn as a plain color)
+        if (pY1.Read(C_SVG_Prop_Y1, pNode)) then
         begin
-            // set default value if position was omitted
-            pY1.ItemName    := C_SVG_Prop_Y1;
-            pY1.MeasureUnit := IEUnit.IE_UN_None;
-            pY1.Value       := 0.0;
+            m_pProperties.Add(pY1);
+            pY1 := nil;
         end;
-
-        m_pProperties.Add(pY1);
-        pY1 := nil;
     finally
         pY1.Free;
     end;
@@ -875,16 +871,14 @@ begin
         pX2 := TWSVGMeasure<Single>.Create(Self, m_pOptions, False);
 
         // read x position
-        if (not pX2.Read(C_SVG_Prop_X2, pNode)) then
+        // SVGIconImageList 2026-12-09: an omitted coordinate is not added as a 0 value, so that
+        // the rasterizer can take it from a linked gradient, or apply the default value of SVG
+        // (x2 is 100%, where 0 gave an empty gradient vector, drawn as a plain color)
+        if (pX2.Read(C_SVG_Prop_X2, pNode)) then
         begin
-            // set default value if position was omitted
-            pX2.ItemName    := C_SVG_Prop_X2;
-            pX2.MeasureUnit := IEUnit.IE_UN_None;
-            pX2.Value       := 0.0;
+            m_pProperties.Add(pX2);
+            pX2 := nil;
         end;
-
-        m_pProperties.Add(pX2);
-        pX2 := nil;
     finally
         pX2.Free;
     end;
@@ -895,16 +889,14 @@ begin
         pY2 := TWSVGMeasure<Single>.Create(Self, m_pOptions, False);
 
         // read y position
-        if (not pY2.Read(C_SVG_Prop_Y2, pNode)) then
+        // SVGIconImageList 2026-12-09: an omitted coordinate is not added as a 0 value, so that
+        // the rasterizer can take it from a linked gradient, or apply the default value of SVG
+        // (x2 is 100%, where 0 gave an empty gradient vector, drawn as a plain color)
+        if (pY2.Read(C_SVG_Prop_Y2, pNode)) then
         begin
-            // set default value if position was omitted
-            pY2.ItemName    := C_SVG_Prop_Y2;
-            pY2.MeasureUnit := IEUnit.IE_UN_None;
-            pY2.Value       := 0.0;
+            m_pProperties.Add(pY2);
+            pY2 := nil;
         end;
-
-        m_pProperties.Add(pY2);
-        pY2 := nil;
     finally
         pY2.Free;
     end;
@@ -959,16 +951,13 @@ begin
         pCx := TWSVGMeasure<Single>.Create(Self, m_pOptions, False);
 
         // read radial gradient center x position
-        if (not pCx.Read(C_SVG_Prop_CX, pNode)) then
+        // SVGIconImageList 2026-12-09: an omitted value is not added as 0, so that the rasterizer
+        // can take it from a linked gradient, or apply the default value of SVG (50%)
+        if (pCx.Read(C_SVG_Prop_CX, pNode)) then
         begin
-            // set default value if position was omitted
-            pCx.ItemName    := C_SVG_Prop_CX;
-            pCx.MeasureUnit := IEUnit.IE_UN_None;
-            pCx.Value       := 0.0;
+            m_pProperties.Add(pCx);
+            pCx := nil;
         end;
-
-        m_pProperties.Add(pCx);
-        pCx := nil;
     finally
         pCx.Free;
     end;
@@ -979,16 +968,13 @@ begin
         pCy := TWSVGMeasure<Single>.Create(Self, m_pOptions, False);
 
         // read radial gradient center y position
-        if (not pCy.Read(C_SVG_Prop_CY, pNode)) then
+        // SVGIconImageList 2026-12-09: an omitted value is not added as 0, so that the rasterizer
+        // can take it from a linked gradient, or apply the default value of SVG (50%)
+        if (pCy.Read(C_SVG_Prop_CY, pNode)) then
         begin
-            // set default value if position was omitted
-            pCy.ItemName    := C_SVG_Prop_CY;
-            pCy.MeasureUnit := IEUnit.IE_UN_None;
-            pCy.Value       := 0.0;
+            m_pProperties.Add(pCy);
+            pCy := nil;
         end;
-
-        m_pProperties.Add(pCy);
-        pCy := nil;
     finally
         pCy.Free;
     end;
@@ -999,16 +985,13 @@ begin
         pR := TWSVGMeasure<Single>.Create(Self, m_pOptions, False);
 
         // read radial gradient radius position
-        if (not pR.Read(C_SVG_Prop_R, pNode)) then
+        // SVGIconImageList 2026-12-09: an omitted value is not added as 0, so that the rasterizer
+        // can take it from a linked gradient, or apply the default value of SVG (50%)
+        if (pR.Read(C_SVG_Prop_R, pNode)) then
         begin
-            // set default value if radius was omitted
-            pR.ItemName    := C_SVG_Prop_R;
-            pR.MeasureUnit := IEUnit.IE_UN_None;
-            pR.Value       := 0.0;
+            m_pProperties.Add(pR);
+            pR := nil;
         end;
-
-        m_pProperties.Add(pR);
-        pR := nil;
     finally
         pR.Free;
     end;

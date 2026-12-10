@@ -216,6 +216,9 @@ type
     FImage: TSVGIconImage;
     FList: TSVGIconImageList;
     procedure PaintImage;
+    function RenderImage: TBitmap;
+    procedure AssertCenterIsGray(const AWhat: string);
+    procedure AssertCenterIs(const AExpected: TColor; const AWhat: string);
   public
     [Setup]
     procedure Setup;
@@ -261,6 +264,42 @@ type
     /// </summary>
     [Test]
     procedure Graphic_ReadEmptyData_StaysEmpty;
+
+    /// <summary>GrayIfDisabled: a disabled control shows the icon in gray.</summary>
+    [Test]
+    procedure GrayIfDisabled_Disabled_RendersGray;
+
+    /// <summary>GrayIfDisabled does nothing while the control is enabled.</summary>
+    [Test]
+    procedure GrayIfDisabled_Enabled_KeepsColors;
+
+    /// <summary>Without GrayIfDisabled a disabled control keeps its colours.</summary>
+    [Test]
+    procedure GrayIfDisabled_Off_Disabled_KeepsColors;
+
+    /// <summary>
+    ///  Switching GrayIfDisabled on for a control that is already disabled
+    ///  turns the icon gray, and switching it off brings the colours back.
+    /// </summary>
+    [Test]
+    procedure GrayIfDisabled_ToggledWhileDisabled_IsApplied;
+
+    /// <summary>
+    ///  The first version of the feature (PR #361) set GrayScale when Enabled
+    ///  changed: SetGrayScale resets FixedColor, so a disable/enable cycle lost
+    ///  the FixedColor, and a GrayScale set by the user came back False.
+    /// </summary>
+    [Test]
+    procedure GrayIfDisabled_DisableEnable_KeepsFixedColor;
+    [Test]
+    procedure GrayIfDisabled_DisableEnable_KeepsGrayScale;
+
+    /// <summary>
+    ///  A disabled control read from a stream (a DFM) keeps its FixedColor and
+    ///  does not come back with GrayScale = True.
+    /// </summary>
+    [Test]
+    procedure GrayIfDisabled_Streamed_KeepsFixedColorAndGrayScale;
   end;
 
   [TestFixture]
@@ -331,6 +370,26 @@ type
     procedure IconUrl_UsesPrefixSlashName;
 
     /// <summary>
+    ///  Issue #360. The web search downloaded one icon per request, and the
+    ///  API answers 429 after a few tens of them: the icons are now asked by
+    ///  icon set ("prefix.json?icons=a,b,c") and the SVG is built here.
+    /// </summary>
+    [Test]
+    procedure IconsDataUrl_AsksTheIconsOfOneSet;
+    [Test]
+    procedure ParseIconsData_BuildsTheSvgOfEveryIcon;
+    [Test]
+    procedure ParseIconsData_IconSizeOverridesTheSetSize;
+    [Test]
+    procedure ParseIconsData_NotIconData_ReturnsFalse;
+    /// <summary>
+    ///  An alias is its parent flipped or rotated: the bar on the left of the
+    ///  parent has to be drawn where the transformation moves it.
+    /// </summary>
+    [Test]
+    procedure ParseIconsData_Aliases_AreTransformed;
+
+    /// <summary>
     ///  Regression. Query and prefix were not URL-encoded: a search with
     ///  spaces or non-ASCII characters built an invalid URL.
     /// </summary>
@@ -343,6 +402,7 @@ implementation
 uses
   Browser.IconifyApi,
   System.IOUtils,
+  System.Generics.Collections,
   Winapi.Messages,
   Vcl.Imaging.pngimage,
   Vcl.VirtualImageList,
@@ -724,6 +784,144 @@ begin
   end;
 end;
 
+function TSVGIconImageTests.RenderImage: TBitmap;
+begin
+  Result := WhiteBitmap(FImage.Width, FImage.Height);
+  try
+    FImage.Perform(WM_PAINT, WPARAM(Result.Canvas.Handle), 0);
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
+procedure TSVGIconImageTests.AssertCenterIsGray(const AWhat: string);
+var
+  LBitmap: TBitmap;
+  LColor: TColor;
+begin
+  LBitmap := RenderImage;
+  try
+    LColor := TSVGTestUtils.PixelAt(LBitmap, FImage.Width div 2, FImage.Height div 2);
+    // Gray, and not the white of the background: something was painted
+    Assert.IsTrue(
+      (Abs(GetRValue(LColor) - GetGValue(LColor)) <= 8) and
+      (Abs(GetGValue(LColor) - GetBValue(LColor)) <= 8) and
+      (GetRValue(LColor) < 200),
+      Format('%s: the centre is %s, expected a gray',
+        [AWhat, TSVGTestUtils.ColorText(LColor)]));
+  finally
+    LBitmap.Free;
+  end;
+end;
+
+procedure TSVGIconImageTests.AssertCenterIs(const AExpected: TColor;
+  const AWhat: string);
+var
+  LBitmap: TBitmap;
+begin
+  LBitmap := RenderImage;
+  try
+    TSVGTestUtils.AssertPixel(LBitmap, FImage.Width div 2, FImage.Height div 2,
+      AExpected, AWhat);
+  finally
+    LBitmap.Free;
+  end;
+end;
+
+procedure TSVGIconImageTests.GrayIfDisabled_Disabled_RendersGray;
+begin
+  FImage.SVGText := SVG_RED_SQUARE;
+  FImage.GrayIfDisabled := True;
+  FImage.Enabled := False;
+  AssertCenterIsGray('disabled');
+  // The same with the icon coming from a linked image list
+  FImage.SVGText := '';
+  FImage.ImageList := FList;
+  FImage.ImageIndex := 0;
+  AssertCenterIsGray('disabled, icon of the image list');
+  FImage.Enabled := True;
+  AssertCenterIs(clPureRed, 'enabled again, icon of the image list');
+end;
+
+procedure TSVGIconImageTests.GrayIfDisabled_Enabled_KeepsColors;
+begin
+  FImage.SVGText := SVG_RED_SQUARE;
+  FImage.GrayIfDisabled := True;
+  AssertCenterIs(clPureRed, 'enabled');
+end;
+
+procedure TSVGIconImageTests.GrayIfDisabled_Off_Disabled_KeepsColors;
+begin
+  FImage.SVGText := SVG_RED_SQUARE;
+  Assert.IsFalse(FImage.GrayIfDisabled, 'default');
+  FImage.Enabled := False;
+  AssertCenterIs(clPureRed, 'disabled, GrayIfDisabled off');
+end;
+
+procedure TSVGIconImageTests.GrayIfDisabled_ToggledWhileDisabled_IsApplied;
+begin
+  FImage.SVGText := SVG_RED_SQUARE;
+  FImage.Enabled := False;
+  FImage.GrayIfDisabled := True;
+  AssertCenterIsGray('switched on while disabled');
+  FImage.GrayIfDisabled := False;
+  AssertCenterIs(clPureRed, 'switched off while disabled');
+end;
+
+procedure TSVGIconImageTests.GrayIfDisabled_DisableEnable_KeepsFixedColor;
+begin
+  FImage.SVGText := SVG_RED_SQUARE;
+  FImage.FixedColor := clPureBlue;
+  FImage.GrayIfDisabled := True;
+  FImage.Enabled := False;
+  PaintImage;
+  Assert.AreEqual(Integer(clPureBlue), Integer(FImage.FixedColor), 'FixedColor while disabled');
+  Assert.IsFalse(FImage.GrayScale, 'GrayScale while disabled');
+  FImage.Enabled := True;
+  Assert.AreEqual(Integer(clPureBlue), Integer(FImage.FixedColor), 'FixedColor enabled again');
+  AssertCenterIs(clPureBlue, 'enabled again');
+end;
+
+procedure TSVGIconImageTests.GrayIfDisabled_DisableEnable_KeepsGrayScale;
+begin
+  FImage.SVGText := SVG_RED_SQUARE;
+  FImage.GrayScale := True;
+  FImage.GrayIfDisabled := True;
+  FImage.Enabled := False;
+  AssertCenterIsGray('disabled');
+  FImage.Enabled := True;
+  Assert.IsTrue(FImage.GrayScale, 'GrayScale enabled again');
+  AssertCenterIsGray('enabled again');
+end;
+
+procedure TSVGIconImageTests.GrayIfDisabled_Streamed_KeepsFixedColorAndGrayScale;
+var
+  LStream: TMemoryStream;
+  LCopy: TSVGIconImage;
+begin
+  FImage.FixedColor := clPureBlue;
+  FImage.GrayIfDisabled := True;
+  FImage.Enabled := False;
+  LStream := TMemoryStream.Create;
+  try
+    LStream.WriteComponent(FImage);
+    LStream.Position := 0;
+    LCopy := TSVGIconImage.Create(nil);
+    try
+      LStream.ReadComponent(LCopy);
+      Assert.IsTrue(LCopy.GrayIfDisabled, 'GrayIfDisabled');
+      Assert.IsFalse(LCopy.Enabled, 'Enabled');
+      Assert.IsFalse(LCopy.GrayScale, 'GrayScale');
+      Assert.AreEqual(Integer(clPureBlue), Integer(LCopy.FixedColor), 'FixedColor');
+    finally
+      LCopy.Free;
+    end;
+  finally
+    LStream.Free;
+  end;
+end;
+
 procedure TSVGIconImageTests.Paint_LinkedToPlainImageList_DoesNotRaise;
 var
   LPlainList: TImageList;
@@ -974,6 +1172,129 @@ end;
 procedure TIconifyApiTests.IconUrl_UsesPrefixSlashName;
 begin
   Assert.AreEqual('https://api.iconify.design/mdi/home.svg', TIconifyApi.IconUrl('mdi:home'));
+end;
+
+procedure TIconifyApiTests.IconsDataUrl_AsksTheIconsOfOneSet;
+begin
+  Assert.AreEqual('https://api.iconify.design/mdi.json?icons=home,home-outline',
+    TIconifyApi.IconsDataUrl('https://api.iconify.design/', 'mdi', 'home,home-outline'));
+end;
+
+procedure TIconifyApiTests.ParseIconsData_BuildsTheSvgOfEveryIcon;
+const
+  JSON =
+    '{"prefix":"mdi","lastModified":1737398331,"aliases":{},"width":24,"height":24,' +
+    '"icons":{"home":{"body":"<path fill=\"currentColor\" d=\"M10 20v-6h4v6h5v-8h3L12 3L2 12h3v8z\"/>"},' +
+    '"square":{"body":"<path d=\"M3 3h18v18H3z\"/>"}},"not_found":["nope-nope"]}';
+var
+  LIcons: TDictionary<string, string>;
+begin
+  LIcons := TDictionary<string, string>.Create;
+  try
+    Assert.IsTrue(TIconifyApi.ParseIconsData(JSON, LIcons), 'parsed');
+    Assert.AreEqual(2, Integer(LIcons.Count), 'icons');
+    // The same text the "mdi/home.svg" request of the API returns
+    Assert.AreEqual(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24">' +
+      '<path fill="currentColor" d="M10 20v-6h4v6h5v-8h3L12 3L2 12h3v8z"/></svg>',
+      LIcons['mdi:home']);
+    Assert.IsTrue(LIcons.ContainsKey('mdi:square'), 'mdi:square');
+    Assert.IsFalse(LIcons.ContainsKey('mdi:nope-nope'), 'not found icon');
+  finally
+    LIcons.Free;
+  end;
+end;
+
+procedure TIconifyApiTests.ParseIconsData_IconSizeOverridesTheSetSize;
+const
+  // No size in the set (the default is 16x16); "wide" has its own
+  JSON =
+    '{"prefix":"x","icons":{"plain":{"body":"<path d=\"M0 0h16v16H0z\"/>"},' +
+    '"wide":{"body":"<path d=\"M0 0h30v20H0z\"/>","left":2,"top":1,"width":30,"height":20}}}';
+var
+  LIcons: TDictionary<string, string>;
+begin
+  LIcons := TDictionary<string, string>.Create;
+  try
+    Assert.IsTrue(TIconifyApi.ParseIconsData(JSON, LIcons), 'parsed');
+    Assert.IsTrue(LIcons['x:plain'].Contains('width="1em" height="1em" viewBox="0 0 16 16"'), LIcons['x:plain']);
+    Assert.IsTrue(LIcons['x:wide'].Contains('width="1.5em" height="1em" viewBox="2 1 30 20"'), LIcons['x:wide']);
+  finally
+    LIcons.Free;
+  end;
+end;
+
+procedure TIconifyApiTests.ParseIconsData_NotIconData_ReturnsFalse;
+var
+  LIcons: TDictionary<string, string>;
+begin
+  LIcons := TDictionary<string, string>.Create;
+  try
+    Assert.IsFalse(TIconifyApi.ParseIconsData('error code: 1015', LIcons), 'plain text');
+    Assert.IsFalse(TIconifyApi.ParseIconsData('404', LIcons), 'a number');
+    Assert.IsFalse(TIconifyApi.ParseIconsData('{"error":"nope"}', LIcons), 'another object');
+    Assert.AreEqual(0, Integer(LIcons.Count));
+  finally
+    LIcons.Free;
+  end;
+end;
+
+procedure TIconifyApiTests.ParseIconsData_Aliases_AreTransformed;
+const
+  // "left": a red bar on the left half of a 100x100 icon; "up": on the top half
+  JSON =
+    '{"prefix":"t","width":100,"height":100,' +
+    '"icons":{"left":{"body":"<rect x=\"0\" y=\"0\" width=\"50\" height=\"100\" fill=\"#FF0000\"/>"},' +
+    '"up":{"body":"<rect x=\"0\" y=\"0\" width=\"100\" height=\"50\" fill=\"#FF0000\"/>"}},' +
+    '"aliases":{"right":{"parent":"left","hFlip":true},' +
+    '"down":{"parent":"up","vFlip":true},' +
+    '"top":{"parent":"left","rotate":1},' +
+    '"top2":{"parent":"top","vFlip":true},' +
+    '"bottom2":{"parent":"left","rotate":3},' +
+    '"right2":{"parent":"left","hFlip":true,"vFlip":true},' +
+    '"left2":{"parent":"right","hFlip":true}}}';
+var
+  LIcons: TDictionary<string, string>;
+
+  // The colours of the centres of the four quarters of the icon
+  procedure AssertQuarters(const AName: string;
+    const ATopLeft, ATopRight, ABottomLeft, ABottomRight: TColor);
+  var
+    LBitmap: TBitmap;
+  begin
+    LBitmap := TSVGTestUtils.Render(NewSvgOf(LIcons['t:' + AName]), 100, 100);
+    try
+      TSVGTestUtils.AssertPixel(LBitmap, 25, 25, ATopLeft, AName + ', top left');
+      TSVGTestUtils.AssertPixel(LBitmap, 75, 25, ATopRight, AName + ', top right');
+      TSVGTestUtils.AssertPixel(LBitmap, 25, 75, ABottomLeft, AName + ', bottom left');
+      TSVGTestUtils.AssertPixel(LBitmap, 75, 75, ABottomRight, AName + ', bottom right');
+    finally
+      LBitmap.Free;
+    end;
+  end;
+
+const
+  R = clPureRed;
+  W = clPureWhite;
+begin
+  LIcons := TDictionary<string, string>.Create;
+  try
+    Assert.IsTrue(TIconifyApi.ParseIconsData(JSON, LIcons), 'parsed');
+    Assert.AreEqual(9, Integer(LIcons.Count), 'icons and aliases');
+    AssertQuarters('left', R, W, R, W);
+    AssertQuarters('right', W, R, W, R);   // flipped horizontally
+    AssertQuarters('top', R, R, W, W);     // a quarter turn clockwise
+    AssertQuarters('up', R, R, W, W);
+    AssertQuarters('down', W, W, R, R);    // flipped vertically
+    // Transformations of alias and parent are summed, and Iconify flips
+    // before rotating: the left bar flipped vertically is the same bar
+    AssertQuarters('top2', R, R, W, W);
+    AssertQuarters('bottom2', W, W, R, R); // three quarter turns
+    AssertQuarters('right2', W, R, W, R);  // both flips: half a turn
+    AssertQuarters('left2', R, W, R, W);   // flipped twice
+  finally
+    LIcons.Free;
+  end;
 end;
 
 procedure TIconifyApiTests.SearchUrl_EncodesQueryAndPrefix;

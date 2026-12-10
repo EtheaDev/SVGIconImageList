@@ -49,7 +49,7 @@ const
   /// <summary>
   ///   Current version of the SVGIconImageList library.
   /// </summary>
-  SVGIconImageListVersion = '4.8.2';
+  SVGIconImageListVersion = '4.8.3';
 
   /// <summary>
   ///   Default size (width and height) for icons in pixels.

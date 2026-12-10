@@ -146,6 +146,14 @@ A similar project made by Ethea for Icon Fonts: [https://github.com/EtheaDev/Ico
 Related links: [embarcadero.com](https://www.embarcadero.com) - [learndelphi.org](https://learndelphi.org)
 
 ### RELEASE NOTES
+10 Dec 2026 - version 4.8.3
+- Added GrayIfDisabled property to TSVGIconImage (VCL): the icon is drawn in grayscale when the control is disabled, GrayScale and FixedColor are not changed (thanks to jrathlev, PR #361)
+- Fixed "Search icons from WEB" (issue #360): the icons found are downloaded in a few requests (icon data of every icon set) instead of one request per icon, which was stopped by the rate limit of the iconify.design API (HTTP 429); backup hosts of the API used when the main one does not answer; the icons downloaded are shown also when some of them fail
+- Fixed SVGMagic engine: stroke of `<rect>` centred on the edge of the shape, as for the other shapes (thanks to ijbranch, PR #359)
+- Fixed SVGMagic engine: linear and radial gradients without coordinates (x1, y1, x2, y2, cx, cy, r) use the default values of the SVG specification, also when they are inherited from a linked gradient (href)
+- Aligned to Image32 ver. 4.9 of 10 Dec 2026 (compatibility fixes for older Delphi versions and non-Windows platforms)
+- Added tests to the Test Suite for the new property, the web search and the SVGMagic fixes
+
 11 Nov 2026 - version 4.8.2
 - Compatibility with Delphi 13.2
 

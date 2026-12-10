@@ -6653,6 +6653,9 @@ var
     pNewStop:                                     IGradientStop;
     linkedBrushCount, propCount, stopCount, i, j: NativeInt;
     linkedBrushes:                                array of IBrush;
+    x1Defined, y1Defined, x2Defined, y2Defined:   Boolean;
+    cxDefined, cyDefined, rDefined:               Boolean;
+    fxDefined, fyDefined:                         Boolean;
 begin
     {$if CompilerVersion >= 32}
         // completely stupid, because all the paths below return a value, however
@@ -6661,6 +6664,21 @@ begin
         // http://www.delphigroups.info/2/c9/526281.html
         Result := False;
     {$ifend}
+
+    // SVGIconImageList 2026-12-09: which coordinates of the gradient are written in the element.
+    // A value of 0 was taken as "not written", and a missing value stayed 0 where SVG says 100%
+    // for x2 and 50% for cx, cy and r (and the center for the focus): a gradient without
+    // coordinates was drawn as a plain color, a radial one without fx and fy had its focus on
+    // the top left corner
+    x1Defined := False;
+    y1Defined := False;
+    x2Defined := False;
+    y2Defined := False;
+    cxDefined := False;
+    cyDefined := False;
+    rDefined  := False;
+    fxDefined := False;
+    fyDefined := False;
 
     pLinkedElement := GetLinkedElement(pLink);
 
@@ -6754,6 +6772,8 @@ begin
                         pBrush.m_pLinearGradient.m_Vector.m_Start.X := pX1.Value.Value / 100.0
                     else
                         pBrush.m_pLinearGradient.m_Vector.m_Start.X := pX1.Value.Value;
+
+                    x1Defined := True;
                 end
                 else
                 if ((pProperty.ItemName = C_SVG_Prop_X2) and (pProperty is TWSVGMeasure<Single>)) then
@@ -6769,6 +6789,8 @@ begin
                         pBrush.m_pLinearGradient.m_Vector.m_End.X := pX2.Value.Value / 100.0
                     else
                         pBrush.m_pLinearGradient.m_Vector.m_End.X := pX2.Value.Value;
+
+                    x2Defined := True;
                 end
                 else
                 if ((pProperty.ItemName = C_SVG_Prop_Y1) and (pProperty is TWSVGMeasure<Single>)) then
@@ -6784,6 +6806,8 @@ begin
                         pBrush.m_pLinearGradient.m_Vector.m_Start.Y := pY1.Value.Value / 100.0
                     else
                         pBrush.m_pLinearGradient.m_Vector.m_Start.Y := pY1.Value.Value;
+
+                    y1Defined := True;
                 end
                 else
                 if ((pProperty.ItemName = C_SVG_Prop_Y2) and (pProperty is TWSVGMeasure<Single>)) then
@@ -6799,6 +6823,8 @@ begin
                         pBrush.m_pLinearGradient.m_Vector.m_End.Y := pY2.Value.Value / 100.0
                     else
                         pBrush.m_pLinearGradient.m_Vector.m_End.Y := pY2.Value.Value;
+
+                    y2Defined := True;
                 end
                 else
                 if ((pProperty.ItemName = C_SVG_Gradient_Transform) and (pProperty is TWSVGPropMatrix)) then
@@ -6835,25 +6861,41 @@ begin
                         // get the gradient stop list to copy (see below)
                         pGradientStops := linkedBrushes[i].m_pLinearGradient.m_pGradientStops;
 
-                        // copy start x parameter if undefined
-                        if (pBrush.m_pLinearGradient.m_Vector.m_Start.X = 0.0) then
+                        // copy start x parameter if undefined (the linked gradient has its own
+                        // default values applied, and the first linked gradient wins)
+                        if (not x1Defined) then
+                        begin
                             pBrush.m_pLinearGradient.m_Vector.m_Start.X :=
                                     linkedBrushes[i].m_pLinearGradient.m_Vector.m_Start.X;
+                            x1Defined := True;
+                        end;
 
-                        // copy start y parameter if undefined
-                        if (pBrush.m_pLinearGradient.m_Vector.m_Start.Y = 0.0) then
+                        // copy start y parameter if undefined (the linked gradient has its own
+                        // default values applied, and the first linked gradient wins)
+                        if (not y1Defined) then
+                        begin
                             pBrush.m_pLinearGradient.m_Vector.m_Start.Y :=
                                     linkedBrushes[i].m_pLinearGradient.m_Vector.m_Start.Y;
+                            y1Defined := True;
+                        end;
 
-                        // copy end x parameter if undefined
-                        if (pBrush.m_pLinearGradient.m_Vector.m_End.X = 0.0) then
+                        // copy end x parameter if undefined (the linked gradient has its own
+                        // default values applied, and the first linked gradient wins)
+                        if (not x2Defined) then
+                        begin
                             pBrush.m_pLinearGradient.m_Vector.m_End.X :=
                                     linkedBrushes[i].m_pLinearGradient.m_Vector.m_End.X;
+                            x2Defined := True;
+                        end;
 
-                        // copy end y parameter if undefined
-                        if (pBrush.m_pLinearGradient.m_Vector.m_End.Y = 0.0) then
+                        // copy end y parameter if undefined (the linked gradient has its own
+                        // default values applied, and the first linked gradient wins)
+                        if (not y2Defined) then
+                        begin
                             pBrush.m_pLinearGradient.m_Vector.m_End.Y :=
                                     linkedBrushes[i].m_pLinearGradient.m_Vector.m_End.Y;
+                            y2Defined := True;
+                        end;
 
                         // copy matrix parameter if undefined
                         if (pBrush.m_pLinearGradient.m_Matrix.IsIdentity) then
@@ -6926,6 +6968,10 @@ begin
 
             SetLength(linkedBrushes, 0);
         end;
+
+        // x1, y1 and y2 are 0% when written nowhere, x2 is 100%: an horizontal gradient
+        if (not x2Defined) then
+            pBrush.m_pLinearGradient.m_Vector.m_End.X := 1.0;
 
         pBrush.m_Type                   :=  E_BT_Linear;
         pBrush.m_Rule                   := IE_PR_Default;
@@ -7020,6 +7066,8 @@ begin
                         pBrush.m_pRadialGradient.m_CX := pCX.Value.Value / 100.0
                     else
                         pBrush.m_pRadialGradient.m_CX := pCX.Value.Value;
+
+                    cxDefined := True;
                 end
                 else
                 if ((pProperty.ItemName = C_SVG_Prop_CY) and (pProperty is TWSVGMeasure<Single>)) then
@@ -7036,6 +7084,8 @@ begin
                         pBrush.m_pRadialGradient.m_CY := pCY.Value.Value / 100.0
                     else
                         pBrush.m_pRadialGradient.m_CY := pCY.Value.Value;
+
+                    cyDefined := True;
                 end
                 else
                 if ((pProperty.ItemName = C_SVG_Prop_R) and (pProperty is TWSVGMeasure<Single>)) then
@@ -7052,6 +7102,8 @@ begin
                         pBrush.m_pRadialGradient.m_R := pR.Value.Value / 100.0
                     else
                         pBrush.m_pRadialGradient.m_R := pR.Value.Value;
+
+                    rDefined := True;
                 end
                 else
                 if ((pProperty.ItemName = C_SVG_Prop_FX) and (pProperty is TWSVGMeasure<Single>)) then
@@ -7068,6 +7120,8 @@ begin
                         pBrush.m_pRadialGradient.m_FX := pFX.Value.Value / 100.0
                     else
                         pBrush.m_pRadialGradient.m_FX := pFX.Value.Value;
+
+                    fxDefined := True;
                 end
                 else
                 if ((pProperty.ItemName = C_SVG_Prop_FY) and (pProperty is TWSVGMeasure<Single>)) then
@@ -7084,6 +7138,8 @@ begin
                         pBrush.m_pRadialGradient.m_FY := pFY.Value.Value / 100.0
                     else
                         pBrush.m_pRadialGradient.m_FY := pFY.Value.Value;
+
+                    fyDefined := True;
                 end
                 else
                 if ((pProperty.ItemName = C_SVG_Gradient_Transform) and (pProperty is TWSVGPropMatrix)) then
@@ -7141,25 +7197,45 @@ begin
                         // get the gradient stop list to copy (see below)
                         pGradientStops := linkedBrushes[i].m_pRadialGradient.m_pGradientStops;
 
-                        // copy cx parameter if undefined
-                        if (pBrush.m_pRadialGradient.m_CX = 0.0) then
+                        // copy cx parameter if undefined (the linked gradient has its own
+                        // default values applied, and the first linked gradient wins)
+                        if (not cxDefined) then
+                        begin
                             pBrush.m_pRadialGradient.m_CX := linkedBrushes[i].m_pRadialGradient.m_CX;
+                            cxDefined := True;
+                        end;
 
-                        // copy cy parameter if undefined
-                        if (pBrush.m_pRadialGradient.m_CY = 0.0) then
+                        // copy cy parameter if undefined (the linked gradient has its own
+                        // default values applied, and the first linked gradient wins)
+                        if (not cyDefined) then
+                        begin
                             pBrush.m_pRadialGradient.m_CY := linkedBrushes[i].m_pRadialGradient.m_CY;
+                            cyDefined := True;
+                        end;
 
-                        // copy radius parameter if undefined
-                        if (pBrush.m_pRadialGradient.m_R = 0.0) then
+                        // copy radius parameter if undefined (the linked gradient has its own
+                        // default values applied, and the first linked gradient wins)
+                        if (not rDefined) then
+                        begin
                             pBrush.m_pRadialGradient.m_R := linkedBrushes[i].m_pRadialGradient.m_R;
+                            rDefined := True;
+                        end;
 
-                        // copy fx parameter if undefined
-                        if (pBrush.m_pRadialGradient.m_FX = 0.0) then
+                        // copy fx parameter if undefined (the linked gradient has its own
+                        // default values applied, and the first linked gradient wins)
+                        if (not fxDefined) then
+                        begin
                             pBrush.m_pRadialGradient.m_FX := linkedBrushes[i].m_pRadialGradient.m_FX;
+                            fxDefined := True;
+                        end;
 
-                        // copy fy parameter if undefined
-                        if (pBrush.m_pRadialGradient.m_FY = 0.0) then
+                        // copy fy parameter if undefined (the linked gradient has its own
+                        // default values applied, and the first linked gradient wins)
+                        if (not fyDefined) then
+                        begin
                             pBrush.m_pRadialGradient.m_FY := linkedBrushes[i].m_pRadialGradient.m_FY;
+                            fyDefined := True;
+                        end;
 
                         // copy matrix parameter if undefined
                         if (pBrush.m_pRadialGradient.m_Matrix.IsIdentity) then
@@ -7211,6 +7287,22 @@ begin
 
             SetLength(linkedBrushes, 0);
         end;
+
+        // cx, cy and r are 50% when written nowhere, and the focus is the center
+        if (not cxDefined) then
+            pBrush.m_pRadialGradient.m_CX := 0.5;
+
+        if (not cyDefined) then
+            pBrush.m_pRadialGradient.m_CY := 0.5;
+
+        if (not rDefined) then
+            pBrush.m_pRadialGradient.m_R := 0.5;
+
+        if (not fxDefined) then
+            pBrush.m_pRadialGradient.m_FX := pBrush.m_pRadialGradient.m_CX;
+
+        if (not fyDefined) then
+            pBrush.m_pRadialGradient.m_FY := pBrush.m_pRadialGradient.m_CY;
 
         pBrush.m_Type                   :=  E_BT_Radial;
         pBrush.m_Rule                   := IE_PR_Default;
