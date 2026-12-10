@@ -421,7 +421,9 @@ var
       AIconData.Body := TJSONString(LValue).Value;
       ReadSize(LObject, AIconData);
       JsonNumber(LObject, 'rotate', LRotate);
-      AIconData.Rotate := Round(LRotate);
+      //Only quarter turns modulo 4 matter: reduced before Round, so a value
+      //out of the Integer range cannot raise ERangeError
+      AIconData.Rotate := Round(FMod(LRotate, 4));
       AIconData.HFlip := JsonIsTrue(LObject, 'hFlip');
       AIconData.VFlip := JsonIsTrue(LObject, 'vFlip');
       Result := True;
@@ -436,7 +438,7 @@ var
       Exit;
     ReadSize(LObject, AIconData);
     JsonNumber(LObject, 'rotate', LRotate);
-    AIconData.Rotate := AIconData.Rotate + Round(LRotate);
+    AIconData.Rotate := AIconData.Rotate + Round(FMod(LRotate, 4));
     AIconData.HFlip := AIconData.HFlip xor JsonIsTrue(LObject, 'hFlip');
     AIconData.VFlip := AIconData.VFlip xor JsonIsTrue(LObject, 'vFlip');
     Result := True;

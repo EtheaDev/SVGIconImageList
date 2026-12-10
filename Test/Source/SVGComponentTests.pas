@@ -388,6 +388,12 @@ type
     /// </summary>
     [Test]
     procedure ParseIconsData_Aliases_AreTransformed;
+    /// <summary>
+    ///  Regression. A rotate out of the Integer range raised ERangeError
+    ///  (range checking on) and ended the search: 1e12 + 1 is a rotate of 1.
+    /// </summary>
+    [Test]
+    procedure ParseIconsData_HugeRotate_IsReducedModuloFour;
 
     /// <summary>
     ///  Regression. Query and prefix were not URL-encoded: a search with
@@ -1178,6 +1184,25 @@ procedure TIconifyApiTests.IconsDataUrl_AsksTheIconsOfOneSet;
 begin
   Assert.AreEqual('https://api.iconify.design/mdi.json?icons=home,home-outline',
     TIconifyApi.IconsDataUrl('https://api.iconify.design/', 'mdi', 'home,home-outline'));
+end;
+
+procedure TIconifyApiTests.ParseIconsData_HugeRotate_IsReducedModuloFour;
+const
+  JSON =
+    '{"prefix":"x","width":24,"height":24,"icons":{' +
+    '"one":{"body":"<path d=\"M0 0h12v24H0z\"/>","rotate":1},' +
+    '"huge":{"body":"<path d=\"M0 0h12v24H0z\"/>","rotate":1000000000001}}}';
+var
+  LIcons: TDictionary<string, string>;
+begin
+  LIcons := TDictionary<string, string>.Create;
+  try
+    Assert.IsTrue(TIconifyApi.ParseIconsData(JSON, LIcons), 'parsed');
+    Assert.IsTrue(LIcons['x:one'].Contains('rotate('), 'a rotate of 1 must transform: ' + LIcons['x:one']);
+    Assert.AreEqual(LIcons['x:one'], LIcons['x:huge']);
+  finally
+    LIcons.Free;
+  end;
 end;
 
 procedure TIconifyApiTests.ParseIconsData_BuildsTheSvgOfEveryIcon;
