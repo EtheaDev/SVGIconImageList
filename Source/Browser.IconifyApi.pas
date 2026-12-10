@@ -227,7 +227,8 @@ begin
   if LTransform <> '' then
     LBody := Format('<g transform="%s">%s</g>', [LTransform, LBody]);
   LSvgWidth := '1em';
-  if (LWidth <> LHeight) and (LHeight > 0) then
+  //A ratio Ceil cannot hold as an Integer (a tiny height) keeps 1em
+  if (LWidth <> LHeight) and (LHeight > 0) and (Abs(LWidth * 100 / LHeight) < MaxInt) then
     LSvgWidth := IconNumber(Ceil(LWidth * 100 / LHeight) / 100) + 'em';
   LNameSpaces := '';
   if Pos('xlink:', LBody) > 0 then

@@ -388,6 +388,12 @@ type
     /// </summary>
     [Test]
     procedure ParseIconsData_Aliases_AreTransformed;
+    /// <summary>
+    ///  Regression. A height so small that the width ratio overflows an
+    ///  Integer made Ceil wrap: the SVG was "0em" wide, invisible.
+    /// </summary>
+    [Test]
+    procedure ParseIconsData_TinyHeight_KeepsOneEmWidth;
 
     /// <summary>
     ///  Regression. Query and prefix were not URL-encoded: a search with
@@ -1178,6 +1184,22 @@ procedure TIconifyApiTests.IconsDataUrl_AsksTheIconsOfOneSet;
 begin
   Assert.AreEqual('https://api.iconify.design/mdi.json?icons=home,home-outline',
     TIconifyApi.IconsDataUrl('https://api.iconify.design/', 'mdi', 'home,home-outline'));
+end;
+
+procedure TIconifyApiTests.ParseIconsData_TinyHeight_KeepsOneEmWidth;
+const
+  JSON =
+    '{"prefix":"x","icons":{"flat":{"body":"<path d=\"M0 0h24v1H0z\"/>","width":24,"height":1e-300}}}';
+var
+  LIcons: TDictionary<string, string>;
+begin
+  LIcons := TDictionary<string, string>.Create;
+  try
+    Assert.IsTrue(TIconifyApi.ParseIconsData(JSON, LIcons), 'parsed');
+    Assert.IsTrue(LIcons['x:flat'].Contains('width="1em" height="1em"'), LIcons['x:flat']);
+  finally
+    LIcons.Free;
+  end;
 end;
 
 procedure TIconifyApiTests.ParseIconsData_BuildsTheSvgOfEveryIcon;
