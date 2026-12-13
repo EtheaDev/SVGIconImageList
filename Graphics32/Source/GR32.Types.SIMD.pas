@@ -1,0 +1,273 @@
+unit GR32.Types.SIMD;
+
+(* ***** BEGIN LICENSE BLOCK *****
+ * Version: MPL 1.1 or LGPL 2.1 with linking exception
+ *
+ * The contents of this file are subject to the Mozilla Public License Version
+ * 1.1 (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ * http://www.mozilla.org/MPL/
+ *
+ * Software distributed under the License is distributed on an "AS IS" basis,
+ * WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License
+ * for the specific language governing rights and limitations under the
+ * License.
+ *
+ * Alternatively, the contents of this file may be used under the terms of the
+ * Free Pascal modified version of the GNU Lesser General Public License
+ * Version 2.1 (the "FPC modified LGPL License"), in which case the provisions
+ * of this license are applicable instead of those above.
+ * Please see the file LICENSE.txt for additional information concerning this
+ * license.
+ *
+ * The Original Code is SIMD for Graphics32
+ *
+ * The Initial Developer of the Original Code is Anders Melander
+ *
+ * Portions created by the Initial Developer are Copyright (C) 2025
+ * the Initial Developer. All Rights Reserved.
+ *
+ * ***** END LICENSE BLOCK ***** *)
+
+interface
+
+{$include GR32.inc}
+
+(*
+
+        Asm register usage
+
+        32-bit, x86 stdcall calling convention
+        ------------------------------------------------
+        Parameters: EAX, EDX, ECX, Stack
+        Return value: EAX
+        Can modify: EAX, ECX, and EDX, XMM0...XMM7
+        Must preserve: EDI, ESI, ESP, EBP, and EBX
+
+        64-bit, x64 calling convention
+        ------------------------------------------------
+        Parameters: RCX, RDX, R8, R9 (integer) and/or XMMO, XMM1, XMM2, XMM3 (float), Stack
+        Return value: RAX (integer), XMM+ (float)
+        Can modify: RAX, RCX, RDX, R8, R9, R10, R11, XMMO...XMM5
+        Must preserve: R12, R13, R14, R15, RDI, RSI, RBX, RBP, RSP, XMM6...XMM15
+        Note that the Delphi documentation incorrectly claims that XMM4 and XMM5 must
+        be preserved - which is why you will see that many of Graphics32's x64
+        assembler routines contains '.SAVENV XMM4' and '.SAVENV XMM5'. These are
+        harmless and are ignored by the compiler.
+
+*)
+
+{$if not defined(PUREPASCAL)}
+
+//------------------------------------------------------------------------------
+//
+//      SSE MXCSR rounding modes
+//      For use with the SSE2 CVTSS2SI instruction - and friends.
+//
+//------------------------------------------------------------------------------
+type
+  MXCSR = record
+    const
+      MASK              = $FFFF9FFF;
+      NEAREST           = $00000000;        // Round
+      DOWN              = $00002000;        // Floor
+      UP                = $00004000;        // Ceil
+      TRUNC             = $00006000;        // Trunc
+  end;
+
+
+//------------------------------------------------------------------------------
+//
+//      Rounding control values.
+//      For use with the SSE4.1 ROUND[S/P][S/D] instruction
+//
+//------------------------------------------------------------------------------
+type
+  SSE_ROUND = record
+    const
+      TO_NEAREST_INT    = $00; // Round
+      TO_NEG_INF        = $01; // Floor
+      TO_POS_INF        = $02; // Ceil
+      TO_ZERO           = $03; // Trunc
+      CUR_DIRECTION     = $04; // Rounds using default from MXCSR register
+
+      RAISE_EXC         = $00; // Raise exceptions
+      NO_EXC            = $08; // Suppress exceptions
+  end;
+
+
+//------------------------------------------------------------------------------
+//
+//      SIMD constants
+//
+//------------------------------------------------------------------------------
+// All SIMD values are arrays of 4 elements.
+// Element size is 32-bits so the type is either Single, Cardinal or Integer.
+//------------------------------------------------------------------------------
+
+//------------------------------------------------------------------------------
+// Unaligned constants
+//------------------------------------------------------------------------------
+const
+  SSE_FloatOne          : array[0..3] of Single   = (1, 1, 1, 1);
+  SSE_Float255          : array[0..3] of Single   = (255, 255, 255, 255);
+  SSE_Float256          : array[0..3] of Single   = (256, 256, 256, 256);
+  SSE_Float256x256      : array[0..3] of Single   = ($00010000, $00010000, $00010000, $00010000); // 256*256
+  SSE_FloatScale        : array[0..3] of Single   = (1/65536.0, 1/65536.0, 1/65536.0, 1/65536.0);
+  SSE_IntAbsMask        : array[0..3] of Cardinal = ($7FFFFFFF, $7FFFFFFF, $7FFFFFFF, $7FFFFFFF);
+
+
+//------------------------------------------------------------------------------
+// Aligned constants. Implemented as no-code assembly routines.
+//------------------------------------------------------------------------------
+// 8 x $FF00
+procedure SSE_FF00FF00_ALIGNED;
+// 8 x $00FF
+procedure SSE_00FF00FF_ALIGNED;
+// 8 x 257 for use in x div 255 = ((x + 128) * 257) >> 16
+procedure SSE_01010101_ALIGNED;
+// 8 x 128 for use in x div 255 = ((x + 128) * 257) >> 16
+procedure SSE_00800080_ALIGNED;
+
+// x/255 bias table ($7F * $8101)
+procedure SSE_003FFF7F_ALIGNED;
+
+// Aligned pack table for PSHUFB: Picks low byte of 4 dwords
+procedure SSE_0C080400_ALIGNED;
+
+// Four aligned 0.5 floats
+procedure SSE_FloatHalf_ALIGNED;
+
+// Four aligned 1.0 floats
+procedure SSE_FloatOne_ALIGNED;
+
+// 1 x $80000000
+procedure SSE_80000000_ALIGNED;
+{$ifend}
+
+//------------------------------------------------------------------------------
+//------------------------------------------------------------------------------
+//------------------------------------------------------------------------------
+
+implementation
+
+// 8 x $FF00
+procedure SSE_FF00FF00_ALIGNED; {$IFDEF FPC} assembler; nostackframe; {$ENDIF}
+asm
+{$ifdef FPC}
+  ALIGN 16
+{$else}
+  .ALIGN 16
+{$endif}
+  dw $FF00, $FF00, $FF00, $FF00
+  dw $FF00, $FF00, $FF00, $FF00
+end;
+
+// 8 x $00FF
+procedure SSE_00FF00FF_ALIGNED; {$IFDEF FPC} assembler; nostackframe; {$ENDIF}
+asm
+{$ifdef FPC}
+  ALIGN 16
+{$else}
+  .ALIGN 16
+{$endif}
+  dw $00FF, $00FF, $00FF, $00FF
+  dw $00FF, $00FF, $00FF, $00FF
+end;
+
+// 8 x 257
+procedure SSE_01010101_ALIGNED; {$IFDEF FPC} assembler; nostackframe; {$ENDIF}
+asm
+{$ifdef FPC}
+ALIGN 16
+{$else}
+.ALIGN 16
+{$endif}
+  dw $0101, $0101, $0101, $0101
+  dw $0101, $0101, $0101, $0101
+end;
+
+// 8 x 128
+procedure SSE_00800080_ALIGNED; {$IFDEF FPC} assembler; nostackframe; {$ENDIF}
+asm
+{$ifdef FPC}
+  ALIGN 16
+{$else}
+  .ALIGN 16
+{$endif}
+  dw $0080, $0080, $0080, $0080
+  dw $0080, $0080, $0080, $0080
+end;
+
+// Aligned bias table
+procedure SSE_003FFF7F_ALIGNED; {$IFDEF FPC} assembler; nostackframe; {$ENDIF}
+asm
+{$ifdef FPC}
+  ALIGN 16
+{$else}
+  .ALIGN 16
+{$endif}
+  db $7F, $FF, $3F, $0
+  db $7F, $FF, $3F, $0
+  db $7F, $FF, $3F, $0
+  db $7F, $FF, $3F, $0
+end;
+
+// Aligned pack table for PSHUFB: Picks low byte of 4 dwords
+procedure SSE_0C080400_ALIGNED; {$IFDEF FPC} assembler; nostackframe; {$ENDIF}
+asm
+{$ifdef FPC}
+  ALIGN 16
+{$else}
+  .ALIGN 16
+{$endif}
+  db $00, $04, $08, $0C
+  db $00, $04, $08, $0C
+  db $00, $04, $08, $0C
+  db $00, $04, $08, $0C
+end;
+
+// Four aligned 0.5 floats
+procedure SSE_FloatHalf_ALIGNED; {$IFDEF FPC} assembler; nostackframe; {$ENDIF}
+asm
+  {$IFDEF FPC}
+  ALIGN 16
+  {$ELSE}
+  .ALIGN 16
+  {$ENDIF}
+  db $00, $00, $00, $3F
+  db $00, $00, $00, $3F
+  db $00, $00, $00, $3F
+  db $00, $00, $00, $3F
+end;
+
+// Four aligned 1.0 floats
+procedure SSE_FloatOne_ALIGNED; {$IFDEF FPC} assembler; nostackframe; {$ENDIF}
+asm
+  {$IFDEF FPC}
+  ALIGN 16
+  {$ELSE}
+  .ALIGN 16
+  {$ENDIF}
+  db $00, $00, $80, $3F
+  db $00, $00, $80, $3F
+  db $00, $00, $80, $3F
+  db $00, $00, $80, $3F
+end;
+
+// 1 x $80000000
+procedure SSE_80000000_ALIGNED; {$IFDEF FPC} assembler; nostackframe; {$ENDIF}
+asm
+  {$IFDEF FPC}
+  ALIGN 16
+  {$ELSE}
+  .ALIGN 16
+  {$ENDIF}
+  db $00, $00, $00, $80
+  db $00, $00, $00, $00
+  db $00, $00, $00, $00
+  db $00, $00, $00, $00
+end;
+
+end.
+

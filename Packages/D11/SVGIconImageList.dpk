@@ -47,6 +47,9 @@ requires
   {$IFDEF SVGMagic_Engine}
   , SVGMagicPackage
   {$ENDIF}
+  {$IFDEF Graphics32_SVGEngine}
+  , GR32_R
+  {$ENDIF}
   ;
 
 contains
@@ -70,6 +73,9 @@ contains
   {$ENDIF}
   {$IFDEF SVGMagic_Engine}
   SVGMagicFactory in '..\..\Source\SVGMagicFactory.pas',
+  {$ENDIF}
+  {$IFDEF Graphics32_SVGEngine}
+  Graphics32SVGFactory in '..\..\Source\Graphics32SVGFactory.pas',
   {$ENDIF}
   SVGInterfaces in '..\..\Source\SVGInterfaces.pas',
   dlgExportPNG in '..\..\Source\dlgExportPNG.pas' {ExportToPNGDialog};

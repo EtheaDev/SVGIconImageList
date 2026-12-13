@@ -38,7 +38,7 @@
         <DCC_AssertionsAtRuntime>true</DCC_AssertionsAtRuntime>
         <DCC_DcuOutput>..\..\Lib\D13\$(Platform)\$(Config)\SVGIconImageListTests</DCC_DcuOutput>
         <DCC_ExeOutput>..\..\Bin\$(Platform)\$(Config)</DCC_ExeOutput>
-        <DCC_UnitSearchPath>..\..\Source;..\..\..\Source;..\..\..\Image32\source;..\..\..\SVGMagic\source;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
+        <DCC_UnitSearchPath>..\..\Source;..\..\..\Source;..\..\..\Image32\source;..\..\..\Graphics32\Source;..\..\..\SVGMagic\source;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
         <DCC_Namespace>System;Xml;Data;Datasnap;Web;Soap;Winapi;System.Win;Vcl;Vcl.Imaging;Vcl.Touch;Vcl.Samples;Vcl.Shell;$(DCC_Namespace)</DCC_Namespace>
         <DCC_Define>$(DCC_Define)</DCC_Define>
         <DCC_E>false</DCC_E>

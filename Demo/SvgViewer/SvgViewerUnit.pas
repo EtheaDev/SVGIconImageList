@@ -20,7 +20,7 @@ type
     FrameViewSkia: TFrameView;
     ClientPanel: TPanel;
     FrameViewImage32: TFrameView;
-    FrameViewerD2D: TFrameView;
+    FrameViewGraphics32: TFrameView;
     SetPathButton: TButton;
     ColorGroupBox: TGroupBox;
     FixedColorComboBox: TColorBox;
@@ -62,11 +62,11 @@ uses
   Image32SVGFactory,
   {$IFNDEF VER270}SVGMagicFactory,{$ENDIF}
   {$IFDEF SKIA}SkiaSVGFactory,{$ENDIF}
-  D2DSVGFactory;
+  Graphics32SVGFactory;
 
 procedure TSVGViewerForm.ApplyToRootOnlyCheckBoxClick(Sender: TObject);
 begin
-  FrameViewerD2D.ApplyFixedColorToRootOnly := ApplyToRootOnlyCheckBox.Checked;
+  FrameViewGraphics32.ApplyFixedColorToRootOnly := ApplyToRootOnlyCheckBox.Checked;
   {$IFDEF SKIA}FrameViewSkia.ApplyFixedColorToRootOnly := ApplyToRootOnlyCheckBox.Checked;{$ENDIF}
   FrameViewImage32.ApplyFixedColorToRootOnly := ApplyToRootOnlyCheckBox.Checked;
   {$IFNDEF VER270}FrameViewSVGMagic.ApplyFixedColorToRootOnly := ApplyToRootOnlyCheckBox.Checked;{$ENDIF}
@@ -74,7 +74,7 @@ end;
 
 procedure TSVGViewerForm.DrawImage(const AFileName: string);
 begin
-  FrameViewerD2D.DrawFile(AFileName);
+  FrameViewGraphics32.DrawFile(AFileName);
   {$IFDEF SKIA}FrameViewSkia.DrawFile(AFileName);{$ENDIF}
   FrameViewImage32.DrawFile(AFileName);
   {$IFNDEF VER270}FrameViewSVGMagic.DrawFile(AFileName);{$ENDIF}
@@ -82,7 +82,7 @@ end;
 
 procedure TSVGViewerForm.OpacityTrackBarChange(Sender: TObject);
 begin
-  FrameViewerD2D.Opacity := OpacityTrackBar.position / 100;
+  FrameViewGraphics32.Opacity := OpacityTrackBar.position / 100;
   {$IFDEF SKIA}FrameViewSkia.Opacity := OpacityTrackBar.position / 100;{$ENDIF}
   FrameViewImage32.Opacity := OpacityTrackBar.position / 100;
   {$IFNDEF VER270}FrameViewSVGMagic.Opacity := OpacityTrackBar.position / 100;{$ENDIF}
@@ -125,7 +125,7 @@ end;
 
 procedure TSVGViewerForm.FixedColorComboBoxChange(Sender: TObject);
 begin
-  FrameViewerD2D.FixedColor := FixedColorComboBox.Selected;
+  FrameViewGraphics32.FixedColor := FixedColorComboBox.Selected;
   {$IFDEF SKIA}FrameViewSkia.FixedColor := FixedColorComboBox.Selected;{$ENDIF}
   FrameViewImage32.FixedColor := FixedColorComboBox.Selected;
   FrameViewSVGMagic.FixedColor := FixedColorComboBox.Selected;
@@ -138,7 +138,7 @@ begin
   if not System.SysUtils.DirectoryExists(SourcePath) then
     SourcePath := ExtractFilePath(Application.ExeName);
 
-  FrameViewerD2D.InitViewer('Native Direct2D', GetD2DSVGFactory);
+  FrameViewGraphics32.InitViewer('Delphi Graphics32', GetGraphics32SVGFactory);
   {$IFDEF SKIA}
   FrameViewSkia.InitViewer('Skia SVG', GetSkiaSVGFactory);
   {$ELSE}
@@ -159,7 +159,7 @@ var
 begin
   LHeight := RightPanel.ClientHeight div 2;
   FrameViewImage32.Height := LHeight;
-  FrameViewerD2D.Height := LHeight;
+  FrameViewGraphics32.Height := LHeight;
   {$IFDEF SKIA}FrameViewSkia.Height := LHeight;{$ENDIF}
   LWidth := (Self.ClientWidth - FilesPanel.Width) div 2;
   RightPanel.Width := LWidth;
@@ -167,7 +167,7 @@ end;
 
 procedure TSVGViewerForm.GrayScaleCheckBoxClick(Sender: TObject);
 begin
-  FrameViewerD2D.GrayScale := GrayScaleCheckBox.Checked;
+  FrameViewGraphics32.GrayScale := GrayScaleCheckBox.Checked;
   {$IFDEF SKIA}FrameViewSkia.GrayScale := GrayScaleCheckBox.Checked;{$ENDIF}
   FrameViewImage32.GrayScale := GrayScaleCheckBox.Checked;
   FrameViewSVGMagic.GrayScale := GrayScaleCheckBox.Checked;
@@ -175,7 +175,7 @@ end;
 
 procedure TSVGViewerForm.KeepCheckBoxClick(Sender: TObject);
 begin
-  FrameViewerD2D.KeepAspectRatio := KeepCheckBox.Checked;
+  FrameViewGraphics32.KeepAspectRatio := KeepCheckBox.Checked;
   {$IFDEF SKIA}FrameViewSkia.KeepAspectRatio := KeepCheckBox.Checked;{$ENDIF}
   FrameViewImage32.KeepAspectRatio := KeepCheckBox.Checked;
   FrameViewSVGMagic.KeepAspectRatio := KeepCheckBox.Checked;

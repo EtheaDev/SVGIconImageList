@@ -227,7 +227,10 @@ begin
   if LTransform <> '' then
     LBody := Format('<g transform="%s">%s</g>', [LTransform, LBody]);
   LSvgWidth := '1em';
-  if (LWidth <> LHeight) and (LHeight > 0) then
+  //A ratio Ceil cannot hold as an Integer (a tiny height) keeps 1em:
+  //checked without dividing, so the ratio itself cannot overflow
+  if (LWidth <> LHeight) and (LHeight > 0) and
+    (Abs(LWidth) * 100 < LHeight * MaxInt) then
     LSvgWidth := IconNumber(Ceil(LWidth * 100 / LHeight) / 100) + 'em';
   LNameSpaces := '';
   if Pos('xlink:', LBody) > 0 then
@@ -367,8 +370,17 @@ end;
 
 class function TIconifyApi.IconsDataUrl(const AHost, APrefix,
   ANames: string): string;
+var
+  LNames: TArray<string>;
+  I: Integer;
 begin
-  Result := Format('%s%s.json?icons=%s', [AHost, APrefix, ANames]);
+  //Each part encoded, as in SearchUrl and CollectionUrl: a reserved character
+  //would corrupt the URL. The commas between the names stay literal.
+  LNames := ANames.Split([',']);
+  for I := 0 to High(LNames) do
+    LNames[I] := TNetEncoding.URL.Encode(LNames[I]);
+  Result := Format('%s%s.json?icons=%s', [AHost, TNetEncoding.URL.Encode(APrefix),
+    string.Join(',', LNames)]);
 end;
 
 class function TIconifyApi.ParseIconsData(const AJson: string;
@@ -421,7 +433,9 @@ var
       AIconData.Body := TJSONString(LValue).Value;
       ReadSize(LObject, AIconData);
       JsonNumber(LObject, 'rotate', LRotate);
-      AIconData.Rotate := Round(LRotate);
+      //Only quarter turns modulo 4 matter: reduced before Round, so a value
+      //out of the Integer range cannot raise ERangeError
+      AIconData.Rotate := Round(FMod(LRotate, 4));
       AIconData.HFlip := JsonIsTrue(LObject, 'hFlip');
       AIconData.VFlip := JsonIsTrue(LObject, 'vFlip');
       Result := True;
@@ -436,7 +450,7 @@ var
       Exit;
     ReadSize(LObject, AIconData);
     JsonNumber(LObject, 'rotate', LRotate);
-    AIconData.Rotate := AIconData.Rotate + Round(LRotate);
+    AIconData.Rotate := AIconData.Rotate + Round(FMod(LRotate, 4));
     AIconData.HFlip := AIconData.HFlip xor JsonIsTrue(LObject, 'hFlip');
     AIconData.VFlip := AIconData.VFlip xor JsonIsTrue(LObject, 'vFlip');
     Result := True;

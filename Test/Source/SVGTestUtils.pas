@@ -49,6 +49,7 @@ const
   ENGINE_SVGMAGIC = 'SVGMagic';
   ENGINE_SKIA = 'Skia';
   ENGINE_D2D = 'D2D';
+  ENGINE_GRAPHICS32 = 'Graphics32';
 
   /// <summary>A 100x100 square filled red, edge to edge.</summary>
   SVG_RED_SQUARE =
@@ -191,13 +192,15 @@ uses
   Image32SVGFactory,
   SVGMagicFactory,
   SkiaSVGFactory,
-  D2DSVGFactory;
+  D2DSVGFactory,
+  Graphics32SVGFactory;
 
 { AllEnginesAttribute }
 
 function AllEnginesAttribute.GetCaseInfoArray: TestCaseInfoArray;
 const
-  ENGINES: array[0..3] of string = (ENGINE_IMAGE32, ENGINE_SVGMAGIC, ENGINE_SKIA, ENGINE_D2D);
+  ENGINES: array[0..4] of string = (ENGINE_IMAGE32, ENGINE_SVGMAGIC, ENGINE_SKIA, ENGINE_D2D,
+    ENGINE_GRAPHICS32);
 var
   I: Integer;
 begin
@@ -220,6 +223,8 @@ begin
     Result := GetSVGMagicFactory
   else if SameText(AEngine, ENGINE_SKIA) then
     Result := GetSkiaSVGFactory
+  else if SameText(AEngine, ENGINE_GRAPHICS32) then
+    Result := GetGraphics32SVGFactory
   else if SameText(AEngine, ENGINE_D2D) then
   begin
     if not WinSvgSupported then

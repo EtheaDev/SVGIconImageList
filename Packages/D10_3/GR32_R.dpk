@@ -1,0 +1,157 @@
+package GR32_R;
+
+{$R *.res}
+{$IFDEF IMPLICITBUILDING This IFDEF should not be used by users}
+{$ALIGN 8}
+{$ASSERTIONS ON}
+{$BOOLEVAL OFF}
+{$DEBUGINFO OFF}
+{$EXTENDEDSYNTAX ON}
+{$IMPORTEDDATA ON}
+{$IOCHECKS ON}
+{$LOCALSYMBOLS ON}
+{$LONGSTRINGS ON}
+{$OPENSTRINGS ON}
+{$OPTIMIZATION OFF}
+{$OVERFLOWCHECKS OFF}
+{$RANGECHECKS OFF}
+{$REFERENCEINFO ON}
+{$SAFEDIVIDE OFF}
+{$STACKFRAMES ON}
+{$TYPEDADDRESS OFF}
+{$VARSTRINGCHECKS ON}
+{$WRITEABLECONST OFF}
+{$MINENUMSIZE 1}
+{$IMAGEBASE $400000}
+{$DEFINE DEBUG}
+{$ENDIF IMPLICITBUILDING}
+{$DESCRIPTION 'Graphics32'}
+{$LIBSUFFIX '260'}
+{$RUNONLY}
+{$IMPLICITBUILD OFF}
+
+requires
+  vcl,
+  vclimg;
+
+contains
+  GR32 in '..\..\Graphics32\Source\GR32.pas',
+  GR32_Backends in '..\..\Graphics32\Source\GR32_Backends.pas',
+  GR32_Backends_Generic in '..\..\Graphics32\Source\GR32_Backends_Generic.pas',
+  GR32_Backends_VCL in '..\..\Graphics32\Source\GR32_Backends_VCL.pas',
+  GR32_Bindings in '..\..\Graphics32\Source\GR32_Bindings.pas',
+  GR32_Blend in '..\..\Graphics32\Source\GR32_Blend.pas',
+  GR32_Brushes in '..\..\Graphics32\Source\GR32_Brushes.pas',
+  GR32_ColorGradients in '..\..\Graphics32\Source\GR32_ColorGradients.pas',
+  GR32_ColorPicker in '..\..\Graphics32\Source\GR32_ColorPicker.pas',
+  GR32_Containers in '..\..\Graphics32\Source\GR32_Containers.pas',
+  GR32_ExtImage in '..\..\Graphics32\Source\GR32_ExtImage.pas',
+  GR32_Filters in '..\..\Graphics32\Source\GR32_Filters.pas',
+  GR32_Geometry in '..\..\Graphics32\Source\GR32_Geometry.pas',
+  GR32_Image in '..\..\Graphics32\Source\GR32_Image.pas',
+  GR32_Layers in '..\..\Graphics32\Source\GR32_Layers.pas',
+  GR32_LowLevel in '..\..\Graphics32\Source\GR32_LowLevel.pas',
+  GR32_Math in '..\..\Graphics32\Source\GR32_Math.pas',
+  GR32_MicroTiles in '..\..\Graphics32\Source\GR32_MicroTiles.pas',
+  GR32_OrdinalMaps in '..\..\Graphics32\Source\GR32_OrdinalMaps.pas',
+  GR32_Paths in '..\..\Graphics32\Source\GR32_Paths.pas',
+  GR32_Polygons in '..\..\Graphics32\Source\GR32_Polygons.pas',
+  GR32_RangeBars in '..\..\Graphics32\Source\GR32_RangeBars.pas',
+  GR32_Rasterizers in '..\..\Graphics32\Source\GR32_Rasterizers.pas',
+  GR32_RepaintOpt in '..\..\Graphics32\Source\GR32_RepaintOpt.pas',
+  GR32_Resamplers in '..\..\Graphics32\Source\GR32_Resamplers.pas',
+  GR32.CPUID in '..\..\Graphics32\Source\GR32.CPUID.pas',
+  GR32_System in '..\..\Graphics32\Source\GR32_System.pas',
+  GR32_Transforms in '..\..\Graphics32\Source\GR32_Transforms.pas',
+  GR32_VectorMaps in '..\..\Graphics32\Source\GR32_VectorMaps.pas',
+  GR32_VectorUtils in '..\..\Graphics32\Source\GR32_VectorUtils.pas',
+  GR32_VPR in '..\..\Graphics32\Source\GR32_VPR.pas',
+  GR32.Text.Types in '..\..\Graphics32\Source\GR32.Text.Types.pas',
+  GR32.Text.Win in '..\..\Graphics32\Source\GR32.Text.Win.pas',
+  GR32.Text.Cache in '..\..\Graphics32\Source\GR32.Text.Cache.pas',
+  GR32.Text.FontFace in '..\..\Graphics32\Source\GR32.Text.FontFace.pas',
+  GR32.Text.Layout in '..\..\Graphics32\Source\GR32.Text.Layout.pas',
+  GR32.Text.Unicode in '..\..\Graphics32\Source\GR32.Text.Unicode.pas',
+  GR32_Clipboard in '..\..\Graphics32\Source\GR32_Clipboard.pas',
+  GR32.ImageFormats in '..\..\Graphics32\Source\GR32.ImageFormats.pas',
+  GR32.Blend.Pascal in '..\..\Graphics32\Source\GR32.Blend.Pascal.pas',
+  GR32.Blend.Assembler in '..\..\Graphics32\Source\GR32.Blend.Assembler.pas',
+  GR32.Blend.SSE2 in '..\..\Graphics32\Source\GR32.Blend.SSE2.pas',
+  GR32.Blend.Modes.Extra in '..\..\Graphics32\Source\GR32.Blend.Modes.Extra.pas',
+  GR32.Blend.Modes in '..\..\Graphics32\Source\GR32.Blend.Modes.pas',
+  GR32.Blend.Modes.PhotoShop in '..\..\Graphics32\Source\GR32.Blend.Modes.PhotoShop.pas',
+  GR32.Blend.Modes.PorterDuff in '..\..\Graphics32\Source\GR32.Blend.Modes.PorterDuff.pas',
+  GR32_Gamma in '..\..\Graphics32\Source\GR32_Gamma.pas',
+  GR32_Png in '..\..\Graphics32\Source\GR32_Png.pas',
+  GR32_PortableNetworkGraphic in '..\..\Graphics32\Source\GR32_PortableNetworkGraphic.pas',
+  GR32_PortableNetworkGraphic.Encoding in '..\..\Graphics32\Source\GR32_PortableNetworkGraphic.Encoding.pas',
+  GR32_PortableNetworkGraphic.Transcoding in '..\..\Graphics32\Source\GR32_PortableNetworkGraphic.Transcoding.pas',
+  GR32_PortableNetworkGraphic.Types in '..\..\Graphics32\Source\GR32_PortableNetworkGraphic.Types.pas',
+  GR32_PortableNetworkGraphic.ZLib in '..\..\Graphics32\Source\GR32_PortableNetworkGraphic.ZLib.pas',
+  GR32_PortableNetworkGraphic.Chunks.bKGD in '..\..\Graphics32\Source\GR32_PortableNetworkGraphic.Chunks.bKGD.pas',
+  GR32_PortableNetworkGraphic.Chunks.cHRM in '..\..\Graphics32\Source\GR32_PortableNetworkGraphic.Chunks.cHRM.pas',
+  GR32_PortableNetworkGraphic.Chunks.gAMA in '..\..\Graphics32\Source\GR32_PortableNetworkGraphic.Chunks.gAMA.pas',
+  GR32_PortableNetworkGraphic.Chunks.hIST in '..\..\Graphics32\Source\GR32_PortableNetworkGraphic.Chunks.hIST.pas',
+  GR32_PortableNetworkGraphic.Chunks.iCCP in '..\..\Graphics32\Source\GR32_PortableNetworkGraphic.Chunks.iCCP.pas',
+  GR32_PortableNetworkGraphic.Chunks.IDAT in '..\..\Graphics32\Source\GR32_PortableNetworkGraphic.Chunks.IDAT.pas',
+  GR32_PortableNetworkGraphic.Chunks.iTXt in '..\..\Graphics32\Source\GR32_PortableNetworkGraphic.Chunks.iTXt.pas',
+  GR32_PortableNetworkGraphic.Chunks.oFFs in '..\..\Graphics32\Source\GR32_PortableNetworkGraphic.Chunks.oFFs.pas',
+  GR32_PortableNetworkGraphic.Chunks in '..\..\Graphics32\Source\GR32_PortableNetworkGraphic.Chunks.pas',
+  GR32_PortableNetworkGraphic.Chunks.pCAL in '..\..\Graphics32\Source\GR32_PortableNetworkGraphic.Chunks.pCAL.pas',
+  GR32_PortableNetworkGraphic.Chunks.pHYs in '..\..\Graphics32\Source\GR32_PortableNetworkGraphic.Chunks.pHYs.pas',
+  GR32_PortableNetworkGraphic.Chunks.PLTE in '..\..\Graphics32\Source\GR32_PortableNetworkGraphic.Chunks.PLTE.pas',
+  GR32_PortableNetworkGraphic.Chunks.sBIT in '..\..\Graphics32\Source\GR32_PortableNetworkGraphic.Chunks.sBIT.pas',
+  GR32_PortableNetworkGraphic.Chunks.sCAL in '..\..\Graphics32\Source\GR32_PortableNetworkGraphic.Chunks.sCAL.pas',
+  GR32_PortableNetworkGraphic.Chunks.sPLT in '..\..\Graphics32\Source\GR32_PortableNetworkGraphic.Chunks.sPLT.pas',
+  GR32_PortableNetworkGraphic.Chunks.sRGB in '..\..\Graphics32\Source\GR32_PortableNetworkGraphic.Chunks.sRGB.pas',
+  GR32_PortableNetworkGraphic.Chunks.tEXt in '..\..\Graphics32\Source\GR32_PortableNetworkGraphic.Chunks.tEXt.pas',
+  GR32_PortableNetworkGraphic.Chunks.tIME in '..\..\Graphics32\Source\GR32_PortableNetworkGraphic.Chunks.tIME.pas',
+  GR32_PortableNetworkGraphic.Chunks.tRNS in '..\..\Graphics32\Source\GR32_PortableNetworkGraphic.Chunks.tRNS.pas',
+  GR32_PortableNetworkGraphic.Chunks.Unknown in '..\..\Graphics32\Source\GR32_PortableNetworkGraphic.Chunks.Unknown.pas',
+  GR32_PortableNetworkGraphic.Chunks.zTXt in '..\..\Graphics32\Source\GR32_PortableNetworkGraphic.Chunks.zTXt.pas',
+  GR32_Blurs in '..\..\Graphics32\Source\GR32_Blurs.pas',
+  GR32.ImageFormats.BMP in '..\..\Graphics32\Source\GR32.ImageFormats.BMP.pas',
+  GR32.ImageFormats.PNG32 in '..\..\Graphics32\Source\GR32.ImageFormats.PNG32.pas',
+  GR32.ImageFormats.TBitmap in '..\..\Graphics32\Source\GR32.ImageFormats.TBitmap.pas',
+  GR32.ImageFormats.TClipboard in '..\..\Graphics32\Source\GR32.ImageFormats.TClipboard.pas',
+  GR32.ImageFormats.TIcon in '..\..\Graphics32\Source\GR32.ImageFormats.TIcon.pas',
+  GR32.ImageFormats.TMetaFile in '..\..\Graphics32\Source\GR32.ImageFormats.TMetaFile.pas',
+  GR32.ImageFormats.TPicture in '..\..\Graphics32\Source\GR32.ImageFormats.TPicture.pas',
+  GR32.ImageFormats.TWICImage in '..\..\Graphics32\Source\GR32.ImageFormats.TWICImage.pas',
+  GR32.ImageFormats.TGraphic in '..\..\Graphics32\Source\GR32.ImageFormats.TGraphic.pas',
+  GR32.ImageFormats.PSD.Model in '..\..\Graphics32\Source\GR32.ImageFormats.PSD.Model.pas',
+  GR32.ImageFormats.PSD in '..\..\Graphics32\Source\GR32.ImageFormats.PSD.pas',
+  GR32.ImageFormats.PSD.Reader in '..\..\Graphics32\Source\GR32.ImageFormats.PSD.Reader.pas',
+  GR32.ImageFormats.PSD.Types in '..\..\Graphics32\Source\GR32.ImageFormats.PSD.Types.pas',
+  GR32.ImageFormats.PSD.Writer in '..\..\Graphics32\Source\GR32.ImageFormats.PSD.Writer.pas',
+  GR32.ImageFormats.SVG in '..\..\Graphics32\Source\GR32.ImageFormats.SVG.pas',
+  GR32.ImageFormats.JPG in '..\..\Graphics32\Source\GR32.ImageFormats.JPG.pas',
+  GR32.ImageFormats.GIF in '..\..\Graphics32\Source\GR32.ImageFormats.GIF.pas',
+  GR32.SVG.Css in '..\..\Graphics32\Source\GR32.SVG.Css.pas',
+  GR32.SVG in '..\..\Graphics32\Source\GR32.SVG.pas',
+  GR32.SVG.Path in '..\..\Graphics32\Source\GR32.SVG.Path.pas',
+  GR32.SVG.Renderer.Filters in '..\..\Graphics32\Source\GR32.SVG.Renderer.Filters.pas',
+  GR32.SVG.Renderer.PaintServers in '..\..\Graphics32\Source\GR32.SVG.Renderer.PaintServers.pas',
+  GR32.SVG.Renderer in '..\..\Graphics32\Source\GR32.SVG.Renderer.pas',
+  GR32.SVG.Stroke in '..\..\Graphics32\Source\GR32.SVG.Stroke.pas',
+  GR32.SVG.Tree in '..\..\Graphics32\Source\GR32.SVG.Tree.pas',
+  GR32.SVG.Types in '..\..\Graphics32\Source\GR32.SVG.Types.pas',
+  GR32.SVG.Utf8 in '..\..\Graphics32\Source\GR32.SVG.Utf8.pas',
+  GR32.SVG.Xml in '..\..\Graphics32\Source\GR32.SVG.Xml.pas',
+  GR32.Layers.SVG in '..\..\Graphics32\Source\GR32.Layers.SVG.pas',
+  GR32_ColorSwatch in '..\..\Graphics32\Source\GR32_ColorSwatch.pas',
+  GR32.Controls.ColorScheme in '..\..\Graphics32\Source\GR32.Controls.ColorScheme.pas',
+  GR32.Controls.TrackBar in '..\..\Graphics32\Source\GR32.Controls.TrackBar.pas',
+  GR32.BigEndian in '..\..\Graphics32\Source\GR32.BigEndian.pas',
+  GR32.Blur in '..\..\Graphics32\Source\GR32.Blur.pas',
+  GR32.Blur.RecursiveGaussian in '..\..\Graphics32\Source\GR32.Blur.RecursiveGaussian.pas',
+  GR32.Blur.DraftBlur in '..\..\Graphics32\Source\GR32.Blur.DraftBlur.pas',
+  GR32.Math.Complex in '..\..\Graphics32\Source\GR32.Math.Complex.pas',
+  GR32.Types.SIMD in '..\..\Graphics32\Source\GR32.Types.SIMD.pas',
+  GR32_VectorUtils.Reference in '..\..\Graphics32\Source\GR32_VectorUtils.Reference.pas',
+  GR32.Transpose in '..\..\Graphics32\Source\GR32.Transpose.pas',
+  GR32.Noise.Perlin in '..\..\Graphics32\Source\GR32.Noise.Perlin.pas',
+  GR32.Noise.Simplex in '..\..\Graphics32\Source\GR32.Noise.Simplex.pas';
+
+end.
+

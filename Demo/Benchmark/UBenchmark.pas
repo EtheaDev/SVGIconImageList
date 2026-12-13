@@ -18,11 +18,11 @@ uses
   Vcl.ComCtrls, Vcl.VirtualImageList;
 
 type
-  TSVGFactory = (svgImage32, svgSkia, svgDirect2D, svgSVGMagic);
+  TSVGFactory = (svgImage32, svgGraphics32, svgSkia, svgDirect2D, svgSVGMagic);
 
 const
   ASVGFactoryNames: Array[TSVGFactory] of string =
-    ('Native Image32', 'Skia4Delphi', 'Direct2D', 'SVGMagic');
+    ('Native Image32', 'Native Graphics32', 'Skia4Delphi', 'Direct2D', 'SVGMagic');
 
 type
   TfrmBenchmark = class(TForm)
@@ -88,6 +88,7 @@ uses
   FileCtrl,
   SVGInterfaces,
   Image32SVGFactory,
+  Graphics32SVGFactory,
   D2DSVGFactory,
   SkiaSVGFactory,
   SVGMagicFactory,
@@ -193,7 +194,7 @@ begin
     begin
       FSvgSource := TFile.ReadAllText(OpenDialog.FileName, TEncoding.UTF8);
 
-      PrepareBenchmark('Factory         |  Load  |  Draw  | Total');
+      PrepareBenchmark('Factory           |  Load  |  Draw  | Total');
 
       LSvg := GlobalSvgFactory.NewSvg;
       LSvg.Source := FSvgSource;
@@ -224,12 +225,12 @@ begin
       try
         SVGIconImage.ImageIndex := -1;
 
-        LLine := 'Factory         |  Load  |  Draw  ';
+        LLine := 'Factory           |  Load  |  Draw  ';
         if chkGrayScale.Checked then
           LLine := LLine + '|  Gray  |  Draw  ';
         if chkFixedColor.Checked then
           LLine := LLine + '|  Fixed |  Draw  ';
-        LLine := LLine + '|  Total';
+        LLine := LLine + '|  Total ';
 
         memOutput.Lines.Add('');
         memOutput.Lines.Add(Format('Benchmark: Repeat %d times. Draw %svisible.',
@@ -336,7 +337,8 @@ begin
   if ACaption <> '' then
     memOutput.Lines.Add(ACaption);
 
-  FLine := Format('%-15s', [GetFactoryName]);
+  //as wide as the longest factory name (see the 'Factory' column header)
+  FLine := Format('%-17s', [GetFactoryName]);
   memOutput.Lines.Add(FLine);
 
   FStartTick := GetTickCount;
@@ -349,7 +351,7 @@ var
 begin
   if FSvgSource <> '' then
     begin
-      PrepareBenchmark('Factory         |  Load  |  Draw  | Total');
+      PrepareBenchmark('Factory           |  Load  |  Draw  | Total');
 
       LSvg := GlobalSvgFactory.NewSvg;
       LSvg.Source := FSvgSource;
@@ -405,6 +407,8 @@ begin
       SetGlobalSvgFactory(GetD2DSVGFactory);
     svgImage32:
       SetGlobalSvgFactory(GetImage32SVGFactory);
+    svgGraphics32:
+      SetGlobalSvgFactory(GetGraphics32SVGFactory);
     svgSkia:
       SetGlobalSvgFactory(GetSkiaSVGFactory);
     svgSVGMagic:

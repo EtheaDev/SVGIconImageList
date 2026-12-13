@@ -388,6 +388,24 @@ type
     /// </summary>
     [Test]
     procedure ParseIconsData_Aliases_AreTransformed;
+    /// <summary>
+    ///  Regression. Prefix and names were not URL-encoded: a reserved
+    ///  character ('&amp;', '#') cut the query short.
+    /// </summary>
+    [Test]
+    procedure IconsDataUrl_EncodesPrefixAndNames;
+    /// <summary>
+    ///  Regression. A rotate out of the Integer range raised ERangeError
+    ///  (range checking on) and ended the search: 1e12 + 1 is a rotate of 1.
+    /// </summary>
+    [Test]
+    procedure ParseIconsData_HugeRotate_IsReducedModuloFour;
+    /// <summary>
+    ///  Regression. A height so small that the width ratio overflows an
+    ///  Integer made Ceil wrap: the SVG was "0em" wide, invisible.
+    /// </summary>
+    [Test]
+    procedure ParseIconsData_TinyHeight_KeepsOneEmWidth;
 
     /// <summary>
     ///  Regression. Query and prefix were not URL-encoded: a search with
@@ -1178,6 +1196,47 @@ procedure TIconifyApiTests.IconsDataUrl_AsksTheIconsOfOneSet;
 begin
   Assert.AreEqual('https://api.iconify.design/mdi.json?icons=home,home-outline',
     TIconifyApi.IconsDataUrl('https://api.iconify.design/', 'mdi', 'home,home-outline'));
+end;
+
+procedure TIconifyApiTests.IconsDataUrl_EncodesPrefixAndNames;
+begin
+  Assert.AreEqual('https://api.iconify.design/a%26b.json?icons=c%23d,e%26f',
+    TIconifyApi.IconsDataUrl('https://api.iconify.design/', 'a&b', 'c#d,e&f'));
+end;
+
+procedure TIconifyApiTests.ParseIconsData_HugeRotate_IsReducedModuloFour;
+const
+  JSON =
+    '{"prefix":"x","width":24,"height":24,"icons":{' +
+    '"one":{"body":"<path d=\"M0 0h12v24H0z\"/>","rotate":1},' +
+    '"huge":{"body":"<path d=\"M0 0h12v24H0z\"/>","rotate":1000000000001}}}';
+var
+  LIcons: TDictionary<string, string>;
+begin
+  LIcons := TDictionary<string, string>.Create;
+  try
+    Assert.IsTrue(TIconifyApi.ParseIconsData(JSON, LIcons), 'parsed');
+    Assert.IsTrue(LIcons['x:one'].Contains('rotate('), 'a rotate of 1 must transform: ' + LIcons['x:one']);
+    Assert.AreEqual(LIcons['x:one'], LIcons['x:huge']);
+  finally
+    LIcons.Free;
+  end;
+end;
+
+procedure TIconifyApiTests.ParseIconsData_TinyHeight_KeepsOneEmWidth;
+const
+  JSON =
+    '{"prefix":"x","icons":{"flat":{"body":"<path d=\"M0 0h24v1H0z\"/>","width":24,"height":1e-300}}}';
+var
+  LIcons: TDictionary<string, string>;
+begin
+  LIcons := TDictionary<string, string>.Create;
+  try
+    Assert.IsTrue(TIconifyApi.ParseIconsData(JSON, LIcons), 'parsed');
+    Assert.IsTrue(LIcons['x:flat'].Contains('width="1em" height="1em"'), LIcons['x:flat']);
+  finally
+    LIcons.Free;
+  end;
 end;
 
 procedure TIconifyApiTests.ParseIconsData_BuildsTheSvgOfEveryIcon;

@@ -172,6 +172,19 @@ uses
   , FMX.SVGRESTClientFormUnit
   ;
 
+type
+  //UTF-8 encoding that writes no BOM: TUTF8Encoding.Create(False)
+  //is not available in the older Delphi versions (e.g. 10.3)
+  TUTF8NoBomEncoding = class(TUTF8Encoding)
+  public
+    function GetPreamble: TBytes; override;
+  end;
+
+function TUTF8NoBomEncoding.GetPreamble: TBytes;
+begin
+  Result := nil;
+end;
+
 resourcestring
   SELECT_SVG_EXPORT_DIR = 'Select a SVG files destination folder';
   SVG_FILES_SAVED = '%d File(s) saved into "%s" folder';
@@ -313,7 +326,7 @@ function TSVGIconImageListEditorFMX.svgIconsExport(const dir: String): Integer;
 begin
   Result := 0;
   //Created before the try: if the creation fails, there is nothing to free
-  var utf8NoBom : TEncoding := TUTF8Encoding.Create(false);
+  var utf8NoBom : TEncoding := TUTF8NoBomEncoding.Create;
   try
     for var idx := 0 to FEditingList.Count-1 do
       if svgIconExport(

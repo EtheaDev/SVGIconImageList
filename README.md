@@ -6,7 +6,7 @@
 [![Delphi XE3+](https://img.shields.io/badge/Delphi-XE3%2B-e62329.svg)](https://www.embarcadero.com/products/delphi)
 [![Platform: VCL and FMX](https://img.shields.io/badge/Platform-VCL%20%7C%20FMX-8a2be2.svg)](https://docwiki.embarcadero.com/RADStudio/en/Main_Page)
 
-## Four engines to render SVG (Delphi Image32, SVGMagic, Skia4Delphi, Direct2D wrapper) and four components to simplify use of SVG images (resize, fixedcolor, grayscale...)
+## Five engines to render SVG (Delphi Image32, Graphics32, SVGMagic, Skia4Delphi, Direct2D wrapper) and four components to simplify use of SVG images (resize, fixedcolor, grayscale...)
 
 | Component | Description |
 | - | - |
@@ -14,11 +14,6 @@
 | ![SVGIconVirtualImageListComponentIcon.png](./Packages/SVGIconVirtualImageListComponentIcon.png) | **TSVGIconVirtualImageList** is a special "virtual" ImageList for Delphi linked to an SVGIconImageCollection (only for VCL) to simplify use of SVG Icons (resize, opacity, grayscale and more...) |
 | ![SVGIconImageComponentIcon.png](./Packages/SVGIconImageComponentIcon.png) | **TSVGIconImage** is an extended Image component for Delphi (VCL+FMX) to show any SVG image directly or included into a an SVGIconImageList with all functionality (stretch, opacity, grayscale and more...) |
 | ![SVGIconImageListComponentIcon.png](./Packages/SVGIconImageListComponentIcon.png) | **TSVGIconImageList** is an extended ImageList for Delphi (VCL+FMX) with an embedded SVG image collection. Use this component to simplify replace of ImageList for older Delphi Apps and obtain auto-scaling of Icons! |
-
-## New integration with SVGMagic Library for Animated SVG
-Starting with version 4.6.0, a new Delphi/Native library has been added to the project.
-
-This library contains a unique feature: the ability to **display animated SVG files**. In the current implementation, the library is used as a new available rendering engine for the standard SvgIconImageList components, but other components are available for displaying animated SVGs, as shown in the SVGMagic-specific demo.
 
 ## New Setup for automatic installation of components
 
@@ -32,9 +27,22 @@ The Installer automatically detect your Delphi versions, install sources, build 
 
 Follow the [Project Site](https://ethea.it/docs/svgiconimagelist/) to known how to use those components to modernize your Delphi VCL or FMX applications with scalable, colored and beautiful icons.
 
+## Important notice
+
+From version 4.9.0 a new SVG engine is available for VCL: **Graphics32** (from Delphi 10.2). **Image32** remains the default engine, for VCL and FMX, also at design-time in the IDE: nothing changes in your projects if you do not select the new engine.
+
+To use Graphics32 enable `{$DEFINE Graphics32_SVGEngine}` (in place of Image32_SVGEngine) in SVGIconImageList.inc and rebuild the packages. The two engines can draw some SVG files in a slightly different way, because Graphics32 follows the SVG specification as the browsers do. It is planned to become the default engine in a future version.
+
+If the Graphics32 library is already installed in your IDE, the Setup leaves its packages (GR32_R and GR32_D) as they are and builds the SVGIconImageList packages on them.
+
+## Need SVG animation?
+Starting with version 4.6.0, a new Delphi/Native library has been added to the project.
+
+This library contains a unique feature: the ability to **display animated SVG files**. In the current implementation, the library is used as a new available rendering engine for the standard SvgIconImageList components, but other components are available for displaying animated SVGs, as shown in the SVGMagic-specific demo.
+
 ## Automated Test Suite
 
-From version 4.8.0 the project includes a Test Suite (DUnitX, Delphi 13) in the Test folder: the ISVG contract is checked against every rendering engine (Image32, SVGMagic, Skia4Delphi, Direct2D) and the VCL and FMX components are tested too, rendering the icons and checking the pixels. Run `Test\run_tests.cmd [Win32|Win64] [Debug|Release]` to build and execute all the tests.
+From version 4.8.0 the project includes a Test Suite (DUnitX, Delphi 13) in the Test folder: the ISVG contract is checked against every rendering engine (Image32, SVGMagic, Skia4Delphi, Direct2D, Graphics32) and the VCL and FMX components are tested too, rendering the icons and checking the pixels. Run `Test\run_tests.cmd [Win32|Win64] [Debug|Release]` to build and execute all the tests.
 
 ## You can search and download Icons directly from the WEB!
 
@@ -47,57 +55,69 @@ Now you can select "Add from WEB" in the Component Editor: a new form to search 
 Read [this page](https://ethea.it/docs/svgiconimagelist/RESTAPISearch.html) to understand how to easily download SVG icons from the WEB and include them in the SVGIconImageList or SVGIconImageCollection.
 
 
-## Important notice
+## Differences in Delphi versions
 
-From version 4.0, **TSVGIconVirtualImageList** inherits from **TVirtualImageList** (using Delphi 10.3 to latest). For previous Delphi versions **TSVGIconVirtualImageList** inherits from **TSVGIconImageListBase**.
+The components follow the evolution of the VCL, so some things change with the Delphi version in use:
 
-An important difference is that a TVirtualImageList may use and create only a subset of the images in the collection.
+- **From Delphi 10.3** (introduction of TVirtualImageList and TImageCollection): **TSVGIconVirtualImageList** inherits from **TVirtualImageList**, so it can use and create only a subset of the images of the collection. In the previous Delphi versions it inherits from TSVGIconImageListBase.
+- **FixedColor, GrayScale, ApplyToRootOnly and Opacity** are available both in TSVGIconImageCollection and in TSVGIconVirtualImageList: set at collection level they change all the linked VirtualImageLists, set at VirtualImageList level they let you share the same collection with different settings (see the SVGIconVirtualImageListDemo).
+- **From Delphi 10.4**: **TSVGIconImageCollection** inherits from TCustomImageCollection, so it works also with TVirtualImage and with the icons of a TControlList, as explained [here...](https://ethea.it/docs/svgiconimagelist/TControlList-with-SVGIconImageCollection.html)
 
-Although, the standard TVirtualImageList does not have the FixedColor, GrayScale, ApplyToRootOnly and Opacity properties, these properties exist at the TSVGIconImageCollection and they would be reflected on the linked TVirtualImageList, but if you change those properties at collection level, all the VirtualImageList linked changes!
-
-For this reasons, now TSVGIconVirtualImageList have also FixedColor, GrayScale, ApplyToRootOnly and Opacity properties, so you can setup those properties only at VirtualImageList level, and you can share the same TSVGIconImageCollection from many VirtualImageList with different poperties, as you can see in the new SVGIconVirtualImageListDemo.
-
-For this reason, if you are using those components from Delphi 10.3, the recommended combination should be **TSVGIconImageCollection + TSVGIconVirtualImageList**.
-
-Don't forget also the importance of PreserveItems when you have a large ImageCollection with many linked Actions. Without setting this property to "True", everytime you add or remove an icon in the collection, you have to check and change the ImageIndex of all the Actions.
-
-Another feature available from Delphi 10.4 version, is that **TSVGIconImageCollection** inherits from TCustomImageCollection, so you can also use it with the TVirtualImage component and place SVG icons into the TControlList component, as explained [here...](https://ethea.it/docs/svgiconimagelist/TControlList-with-SVGIconImageCollection.html)
+From Delphi 10.3 the recommended combination is **TSVGIconImageCollection + TSVGIconVirtualImageList**. With a large collection linked to many Actions remember to set PreserveItems to True: without it, every time you add or remove an icon you have to check the ImageIndex of all the Actions.
 
 ## Choose your preferred SVG engine!
 
-There are four implementations for VCL (three for FMX):
+There are five implementations for VCL (two for FMX):
 
-- **Native Delphi Image32** (default), uses Image32 library by Angus Johnson (VCL + FMX)
+- **Native Delphi Graphics32** (VCL, from Delphi 10.2), uses the SVG support of the [Graphics32](https://github.com/graphics32/graphics32) library, included into the Graphics32 folder: its rendering matches the one of the browsers (VCL only)
+
+- **Native Delphi Image32** (default), uses [Image32](https://github.com/AngusJohnson/Image32) library by Angus Johnson (VCL + FMX)
 
 - **SVGMagic**, advanced SVG engine by Ursa Minor Ltd. with **unique support for animated SVG files** (VCL only)
 
 - Using **Skia4Delphi** library, a cross-platform 2D graphics API based on Google's Skia Graphics Library (VCL + FMX)
 
-- A wrapper to the native Windows **Direct2D** implementation (VCL only)
+- A wrapper to the native Windows **Direct2D** implementation (VCL only): **deprecated**, it is the engine with the poorest SVG support (no text, no blur) and it will be removed in a future version
 
 To choose your preferred Engine, you must edit SVGIconImageList.inc in the correct section:
 
- for VCL, enabling: `{$DEFINE Image32_SVGEngine}`, `{$DEFINE SVGMagic_Engine}`, or `{$DEFINE Skia_SVGEngine}`
+ for VCL, enabling: `{$DEFINE Image32_SVGEngine}`, `{$DEFINE SVGMagic_Engine}`, `{$DEFINE Skia_SVGEngine}` or `{$DEFINE Graphics32_SVGEngine}`
 
  for FMX, enabling: `{$DEFINE FMX_Image32_SVGEngine}` or `{$DEFINE FMX_Skia_SVGEngine}`
 
-By Default Image32_SVGEngine is Enabled.
+By Default Image32_SVGEngine is enabled for VCL and FMX_Image32_SVGEngine for FMX.
 
 **Note:** SVGMagic is the only engine that fully supports animated SVG files, making it the ideal choice for applications requiring SVG animations.
 
 ## Performance comparison
 
-This table shows the performance of the three rendering engines tested with SVGExplorer, using a significant amount of icons from different sets, rendered at 128x128 pixels.
+These tables show the time needed to load and draw once every icon of a set, measured with the BenchmarkConsole demo (`Demo\BenchmarkConsole`), that uses the engines without any GUI: every SVG is parsed and then painted on a 32 bit memory bitmap, as the components do. Times in milliseconds (best of three runs, Win64, Delphi 13), lower is better.
 
-Count | Icon set        | Image32 |    D2D |Skia4Delphi|
-  --: | :--             |     --: |    --: |     --:   |
- 997  | Font-Awesome    |  1265ms | 1453ms |  1172ms   |
- 654  | Papirus         |  2750ms<sup>(1)</sup> |  937ms | 1266ms<sup>(1)</sup> |
-5366  | Material-Design | 11015ms | 12001ms | 10688ms   |
+**Icons of 32x32 pixels**
 
-As you can see, the engines perform differently depending on the icons and their complexity.
+Count | Icon set          | Image32 | Graphics32 | Skia4Delphi | D2D | SVGMagic |
+  --: | :--               |     --: |        --: |         --: | --: |      --: |
+ 336  | Flat-Color-Icons  |    21ms |       20ms |        33ms | 102ms |  150ms |
+ 655  | Papirus           |   148ms |      192ms |       348ms | 260ms<sup>(1)</sup> |  905ms |
+  56  | Playing-Cards     |    22ms |       18ms | n/a<sup>(2)</sup> |  18ms | n/a<sup>(2)</sup> |
+  45  | Samples (svg_examples) | 115ms |   79ms |       107ms | 137ms |  623ms |
 
-<sup>(1)</sup>Notice that Image32 and Skia4Delphi are the only engines capable of rendering blur effect (that is always slow to calculate): this is the reason of "slow" performance to render Papirus icons that contains blur effect.
+**Icons of 128x128 pixels**
+
+Count | Icon set          | Image32 | Graphics32 | Skia4Delphi | D2D | SVGMagic |
+  --: | :--               |     --: |        --: |         --: | --: |      --: |
+ 336  | Flat-Color-Icons  |    51ms |       48ms |        47ms | 117ms |  208ms |
+ 655  | Papirus           |   438ms |      619ms |      1477ms | 309ms<sup>(1)</sup> | 1077ms |
+  56  | Playing-Cards     |    35ms |       45ms | n/a<sup>(2)</sup> |  21ms | n/a<sup>(2)</sup> |
+  45  | Samples (svg_examples) | 130ms |  107ms |       135ms | 146ms |  636ms |
+
+As you can see, the engines perform differently depending on the icons and their complexity. The two native Delphi engines, Image32 and Graphics32, are the fastest on average at the typical sizes of the icons: Graphics32 is faster to parse the SVG, Image32 is faster to draw the complex ones. Changing the FixedColor or the GrayScale of an icon already loaded costs nothing with Graphics32, while Image32 has to parse the SVG again.
+
+<sup>(1)</sup>Notice that Direct2D does not render the blur effect (that is always slow to calculate) contained in many Papirus icons: this is the reason of its "fast" performance at the bigger sizes.
+
+<sup>(2)</sup>Skia4Delphi and SVGMagic do not draw the playing cards at all, so their times are not comparable.
+
+You can repeat the measure on your icons, at the sizes you need: `BenchmarkConsole <file.svg | folder> -size 16,24,32,48,64,128`.
 
 **Sample image of VCL version**
 
@@ -115,7 +135,7 @@ As you can see, the engines perform differently depending on the icons and their
 
 ### UTILITIES
 
-The [SVG Viewer Demo](https://ethea.it/docs/svgiconimagelist/SVG-Viewer-(VCL).html) is useful to check the rendering quality of the engines available, including the new SVGMagic engine.
+The [SVG Viewer Demo](https://ethea.it/docs/svgiconimagelist/SVG-Viewer-(VCL).html) is useful to check the rendering quality of the engines available, including the new Graphics32 engine (that has taken the place of the deprecated Direct2D one).
 
 The [SVG Icon Explorer utility](https://ethea.it/docs/svgiconimagelist/SVGIconExplorer.html) utility is useful to explore and preview your svg image collections.
 
@@ -146,6 +166,17 @@ A similar project made by Ethea for Icon Fonts: [https://github.com/EtheaDev/Ico
 Related links: [embarcadero.com](https://www.embarcadero.com) - [learndelphi.org](https://learndelphi.org)
 
 ### RELEASE NOTES
+13 Dec 2026 - version 4.9.0
+- Added new SVG engine for VCL: Graphics32, the native Delphi library that from version 4.0 has its own SVG support (issue #362). The sources of the library are included into the Graphics32 folder together with its official packages (GR32_R and GR32_D, from Delphi 10.2 to Delphi 13)
+- Graphics32 is available from Delphi 10.2 (the minimum version supported by the library): its rendering matches the one of the browsers and it is the fastest engine on average at the typical sizes of the icons. Image32 remains the default engine: to use Graphics32 enable `{$DEFINE Graphics32_SVGEngine}` in SVGIconImageList.inc
+- The Setup builds and installs also the Graphics32 packages: if the library is already installed in the IDE, its packages are left as they are
+- Direct2D engine (PreferNativeSvgSupport) is deprecated: it has the poorest SVG support (no text, no blur) and it will be removed in a future version
+- SVGViewer and SVGExplorer demos: Graphics32 has taken the place of Direct2D
+- Benchmark demo updated with the Graphics32 engine and new BenchmarkConsole demo, to measure the engines without any GUI
+- Fixed "Search icons from WEB": prefix and names of the icons URL-encoded, a wrong "rotate" or a tiny "height" in the data of an icon no more break the search or the icon (thanks to ijbranch, PR #363, #364, #365)
+- Fixed FMX component editor that did not compile with Delphi 10.3
+- Test Suite extended to the Graphics32 engine
+
 10 Dec 2026 - version 4.8.3
 - Added GrayIfDisabled property to TSVGIconImage (VCL): the icon is drawn in grayscale when the control is disabled, GrayScale and FixedColor are not changed (thanks to jrathlev, PR #361)
 - Fixed "Search icons from WEB" (issue #360): the icons found are downloaded in a few requests (icon data of every icon set) instead of one request per icon, which was stopped by the rate limit of the iconify.design API (HTTP 429); backup hosts of the API used when the main one does not answer; the icons downloaded are shown also when some of them fail

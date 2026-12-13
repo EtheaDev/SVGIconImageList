@@ -15,7 +15,8 @@
 ///     <item>Image32 - Native Delphi implementation (default)</item>
 ///     <item>SVGMagic - Advanced engine with animated SVG support</item>
 ///     <item>Skia4Delphi - Google Skia graphics wrapper</item>
-///     <item>Direct2D - Windows native implementation (Windows 10+)</item>
+///     <item>Direct2D - Windows native implementation (Windows 10+), deprecated</item>
+///     <item>Graphics32 - Native Delphi implementation of the Graphics32 library</item>
 ///   </list>
 ///   Use GlobalSVGFactory to obtain the active factory and create ISVG instances.
 /// </remarks>
@@ -262,7 +263,8 @@ procedure SetGlobalSVGFactory(const SVGFactory : ISVGFactory);
 /// </summary>
 /// <returns>
 ///   A string describing the active engine, such as "Delphi Image32 Engine",
-///   "Skia4delphi Engine", "SVGMagic Engine", or "Direct2D Windows Engine".
+///   "Skia4delphi Engine", "SVGMagic Engine", "Delphi Graphics32 Engine" or
+///   "Direct2D Windows Engine".
 /// </returns>
 function GetGlobalSVGFactoryDesc: string;
 
@@ -273,7 +275,7 @@ implementation
 Uses
   {$IFDEF PreferNativeSvgSupport}
     {$IFNDEF SvgDisableEngineHint}
-    {$MESSAGE HINT 'Prefer Windows Direct-2D SVG-Engine if available'}
+    {$MESSAGE HINT 'Prefer Windows Direct-2D SVG-Engine if available (DEPRECATED: use one of the other engines)'}
     {$ENDIF}
     D2DSVGFactory,
   {$ENDIF}
@@ -292,6 +294,11 @@ Uses
     {$MESSAGE HINT 'Use Delphi native SVGMagic Engine for SVGIconImageList'}
     {$ENDIF}
     SVGMagicFactory
+  {$ELSEIF DEFINED(Graphics32_SVGEngine)}
+    {$IFNDEF SvgDisableEngineHint}
+    {$MESSAGE HINT 'Use Delphi native Graphics32 SVG-Engine for SVGIconImageList'}
+    {$ENDIF}
+    Graphics32SVGFactory
   {$IFEND}
   ;
 
@@ -313,6 +320,8 @@ begin
       FGlobalSVGFactory := GetSkiaSVGFactory;
     {$ELSEIF DEFINED(SVGMagic_Engine)}
       FGlobalSVGFactory := GetSVGMagicFactory;
+    {$ELSEIF DEFINED(Graphics32_SVGEngine)}
+      FGlobalSVGFactory := GetGraphics32SVGFactory;
     {$IFEND}
   end;
   Result := FGlobalSVGFactory;
@@ -336,6 +345,8 @@ begin
     Result := 'Skia4delphi Engine'
   {$ELSEIF DEFINED(SVGMagic_Engine)}
     Result := 'SVGMagic Engine'
+  {$ELSEIF DEFINED(Graphics32_SVGEngine)}
+    Result := 'Delphi Graphics32 Engine'
   {$IFEND}
 end;
 

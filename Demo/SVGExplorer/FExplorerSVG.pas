@@ -43,10 +43,10 @@ resourcestring
   LOAD_IMAGES_TIME = 'Load %d Images in %d msec.';
 
 type
-  TSVGFactory = (svgImage32, svgSkia, svgDirect2D, svgSVGMagic);
+  TSVGFactory = (svgGraphics32, svgImage32, svgSkia, svgSVGMagic);
 const
   ASVGFactoryNames: Array[TSVGFactory] of string =
-    ('Native Image32', 'Skia4Delphi', 'Direct2D', 'SVGMagic');
+    ('Native Graphics32', 'Native Image32', 'Skia4Delphi', 'SVGMagic');
 
 type
   TfmExplorerSVG = class(TForm)
@@ -120,7 +120,7 @@ implementation
 uses
   SVGInterfaces
   , Image32SVGFactory
-  , D2DSVGFactory
+  , Graphics32SVGFactory
   , SkiaSVGFactory
   , SVGMagicFactory
   , SVGIconUtils
@@ -182,8 +182,8 @@ end;
 procedure TfmExplorerSVG.SetFactory(AFactory: TSVGFactory);
 begin
   case AFactory of
-    svgDirect2D:
-      SetGlobalSvgFactory(GetD2DSVGFactory);
+    svgGraphics32:
+      SetGlobalSvgFactory(GetGraphics32SVGFactory);
     svgImage32:
       SetGlobalSvgFactory(GetImage32SVGFactory);
     svgSkia:

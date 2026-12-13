@@ -141,6 +141,13 @@ type
     [Test]
     [AllEngines]
     procedure Paint_OpacityOutOfRange_IsClamped(const AEngine: string);
+    /// <summary>
+    ///  KeepAspectRatio wins over preserveAspectRatio="none" of the document
+    ///  (the playing cards of the examples): a tall document painted in a
+    ///  square keeps its proportions and leaves the sides empty.
+    /// </summary>
+    [Test]
+    procedure Graphics32_KeepAspectRatio_WinsOverPreserveAspectRatioNone;
   end;
 
   [TestFixture]
@@ -556,6 +563,34 @@ begin
   LSVG.Clear;
   TSVGTestUtils.AssertRenderedPixel(LSVG, 50, 50, clPureYellow, 'center',
     100, clPureYellow);
+end;
+
+procedure TSVGEngineRenderTests.Graphics32_KeepAspectRatio_WinsOverPreserveAspectRatioNone;
+const
+  SVG_TALL_NO_ASPECT =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="50" height="100" ' +
+    'viewBox="0 0 50 100" preserveAspectRatio="none">' +
+    '<rect x="0" y="0" width="50" height="100" fill="#FF0000"/></svg>';
+var
+  LSVG: ISVG;
+  LBitmap: TBitmap;
+begin
+  LSVG := TSVGTestUtils.SvgOf(ENGINE_GRAPHICS32, SVG_TALL_NO_ASPECT);
+  LBitmap := TSVGTestUtils.Render(LSVG, 100, 100);
+  try
+    TSVGTestUtils.AssertPixel(LBitmap, 50, 50, clPureRed, 'center');
+    TSVGTestUtils.AssertPixel(LBitmap, 10, 50, clPureWhite, 'left side');
+    TSVGTestUtils.AssertPixel(LBitmap, 90, 50, clPureWhite, 'right side');
+  finally
+    LBitmap.Free;
+  end;
+  LBitmap := TSVGTestUtils.Render(LSVG, 100, 100, clPureWhite, False);
+  try
+    TSVGTestUtils.AssertPixel(LBitmap, 10, 50, clPureRed, 'left side, stretched');
+    TSVGTestUtils.AssertPixel(LBitmap, 90, 50, clPureRed, 'right side, stretched');
+  finally
+    LBitmap.Free;
+  end;
 end;
 
 procedure TSVGEngineRenderTests.Paint_OpacityOutOfRange_IsClamped(

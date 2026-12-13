@@ -211,7 +211,7 @@ object SVGViewerForm: TSVGViewerForm
     Align = alClient
     BevelOuter = bvNone
     TabOrder = 2
-    inline FrameViewerD2D: TFrameView
+    inline FrameViewGraphics32: TFrameView
       Left = 0
       Top = 300
       Width = 300

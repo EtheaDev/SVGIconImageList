@@ -12,6 +12,12 @@
         <Projects Include="SVGMagicPackage.dproj">
             <Dependencies/>
         </Projects>
+        <Projects Include="GR32_R.dproj">
+            <Dependencies/>
+        </Projects>
+        <Projects Include="GR32_D.dproj">
+            <Dependencies/>
+        </Projects>
         <Projects Include="SVGIconImageList.dproj">
             <Dependencies/>
         </Projects>
@@ -55,6 +61,24 @@
     </Target>
     <Target Name="SVGMagicPackage:Make">
         <MSBuild Projects="SVGMagicPackage.dproj" Targets="Make"/>
+    </Target>
+    <Target Name="GR32_R">
+        <MSBuild Projects="GR32_R.dproj"/>
+    </Target>
+    <Target Name="GR32_R:Clean">
+        <MSBuild Projects="GR32_R.dproj" Targets="Clean"/>
+    </Target>
+    <Target Name="GR32_R:Make">
+        <MSBuild Projects="GR32_R.dproj" Targets="Make"/>
+    </Target>
+    <Target Name="GR32_D">
+        <MSBuild Projects="GR32_D.dproj"/>
+    </Target>
+    <Target Name="GR32_D:Clean">
+        <MSBuild Projects="GR32_D.dproj" Targets="Clean"/>
+    </Target>
+    <Target Name="GR32_D:Make">
+        <MSBuild Projects="GR32_D.dproj" Targets="Make"/>
     </Target>
     <Target Name="SVGIconImageList">
         <MSBuild Projects="SVGIconImageList.dproj"/>
@@ -103,6 +127,18 @@
             <Platforms>Win32;Win64</Platforms>
             <Enabled>True</Enabled>
         </BuildGroupProject>
+        <BuildGroupProject Include="GR32_R.dproj">
+            <ProjectGuid>{39B75641-A3D4-415B-A7C6-79B23429B21A}</ProjectGuid>
+            <Configurations>Release</Configurations>
+            <Platforms>Win32</Platforms>
+            <Enabled>True</Enabled>
+        </BuildGroupProject>
+        <BuildGroupProject Include="GR32_D.dproj">
+            <ProjectGuid>{72992597-08A7-4AF4-888E-1524F0BFFC3F}</ProjectGuid>
+            <Configurations>Release</Configurations>
+            <Platforms>Win32</Platforms>
+            <Enabled>True</Enabled>
+        </BuildGroupProject>
         <BuildGroupProject Include="SVGIconImageList.dproj">
             <ProjectGuid>{6A2D90DB-4A3F-445D-B413-E43EAB660CD0}</ProjectGuid>
             <Configurations>Release</Configurations>
@@ -123,12 +159,12 @@
         </BuildGroupProject>
     </ItemGroup>
     <Target Name="Build">
-        <CallTarget Targets="SVGIconImageListRestClient;SVGImage32Package;SVGMagicPackage;SVGIconImageList;dclSVGIconImageList;dclSVGMagicPackage"/>
+        <CallTarget Targets="SVGIconImageListRestClient;SVGImage32Package;SVGMagicPackage;GR32_R;GR32_D;SVGIconImageList;dclSVGIconImageList;dclSVGMagicPackage"/>
     </Target>
     <Target Name="Clean">
-        <CallTarget Targets="SVGIconImageListRestClient:Clean;SVGImage32Package:Clean;SVGMagicPackage:Clean;SVGIconImageList:Clean;dclSVGIconImageList:Clean;dclSVGMagicPackage:Clean"/>
+        <CallTarget Targets="SVGIconImageListRestClient:Clean;SVGImage32Package:Clean;SVGMagicPackage:Clean;GR32_R:Clean;GR32_D:Clean;SVGIconImageList:Clean;dclSVGIconImageList:Clean;dclSVGMagicPackage:Clean"/>
     </Target>
     <Target Name="Make">
-        <CallTarget Targets="SVGIconImageListRestClient:Make;SVGImage32Package:Make;SVGMagicPackage:Make;SVGIconImageList:Make;dclSVGIconImageList:Make;dclSVGMagicPackage:Make"/>
+        <CallTarget Targets="SVGIconImageListRestClient:Make;SVGImage32Package:Make;SVGMagicPackage:Make;GR32_R:Make;GR32_D:Make;SVGIconImageList:Make;dclSVGIconImageList:Make;dclSVGMagicPackage:Make"/>
     </Target>
 </Project>

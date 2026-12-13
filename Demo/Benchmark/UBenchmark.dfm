@@ -197,7 +197,7 @@ object frmBenchmark: TfrmBenchmark
       Left = 10
       Top = 45
       Width = 130
-      Height = 105
+      Height = 125
       Margins.Left = 10
       Margins.Top = 5
       Margins.Right = 10

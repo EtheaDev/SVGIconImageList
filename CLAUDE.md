@@ -31,6 +31,7 @@ For each Delphi version, there are typically 4-6 packages:
 2. `dclSVGIconImageList.dpk` - Design-time VCL components package
 3. `SVGIconImageListRestClient.dpk` - REST API client for downloading icons from iconify.design
 4. `SVGImage32Package.dpk` - Image32 SVG rendering engine package
+   - `GR32_R.dpk` / `GR32_D.dpk` - the official runtime and design packages of the Graphics32 library (from Delphi 10.2). They are per-version copies of the ones in `Graphics32\Source\Packages`: same name and same units, only `ProjectVersion`, source paths and DCU output (`Lib\Dxx`) differ, because the setup maps a project to a Delphi version by its `ProjectVersion`. Never rename them. The setup leaves them alone where the user has already installed Graphics32 (`_SkipGraphics32PackagesAlreadyInstalled` in `Setup.iss`)
 5. `SVGMagicPackage.dpk` - SVGMagic SVG rendering engine package (supports animated SVG)
 6. `dclSVGMagicPackage.dpk` - Design-time SVGMagic package
 
@@ -45,6 +46,7 @@ The project includes an automatic installer (`Setup/`) that detects Delphi versi
 1. Open the appropriate package for your Delphi version in `Packages/[version]/`
 2. Build in this order:
    - `SVGImage32Package.dpk` (if using Image32 engine)
+   - `GR32_R.dpk` and `GR32_D.dpk` (if using Graphics32 engine, Delphi 10.2+)
    - `SVGMagicPackage.dpk` (if using SVGMagic engine)
    - `SVGIconImageListRestClient.dpk`
    - `SVGIconImageList.dpk` or `SVGIconImageListFMX.dpk`
@@ -56,7 +58,7 @@ The library supports four different SVG rendering engines, configured via `Sourc
 
 ### For VCL Applications
 
-**Image32 (Default):** `{$DEFINE Image32_SVGEngine}`
+**Image32 (default):** `{$DEFINE Image32_SVGEngine}`
 - Native Delphi implementation by Angus Johnson
 - Included in `Image32/` directory
 - Supports blur effects
@@ -68,6 +70,12 @@ The library supports four different SVG rendering engines, configured via `Sourc
 - **Unique feature: Supports animated SVG files**
 - Comprehensive SVG 1.1 support with advanced rendering capabilities
 - Excellent rendering quality for complex SVG files
+
+**Graphics32 (from Delphi 10.2):** `{$DEFINE Graphics32_SVGEngine}`
+- Native Delphi SVG support of the Graphics32 library (GR32.SVG units, by Anders Melander)
+- Included in `Graphics32/` directory (sources copied from the GitHub repository, with their packages)
+- VCL, Windows only; official packages from Delphi 10.2 to Delphi 13 (`GR32_R`, in `Graphics32\Source\Packages`)
+- Supports filters (blur), text, masks, patterns
 
 **Skia4Delphi:** `{$DEFINE Skia_SVGEngine}`
 - Uses Google's Skia Graphics Library wrapper
@@ -129,6 +137,7 @@ TSVGIconImage - VCL/FMX Image component for displaying single SVG icons
 
 **Engine Implementations:**
 - `Image32SVGFactory.pas` - Image32 engine factory
+- `Graphics32SVGFactory.pas` - Graphics32 engine factory
 - `SVGMagicFactory.pas` - SVGMagic engine factory
 - `SkiaSVGFactory.pas` - Skia4Delphi engine factory
 - `D2DSVGFactory.pas` - Direct2D engine factory
@@ -227,7 +236,7 @@ Both VCL and FMX component editors support:
 ### Switching SVG Engines
 
 1. Edit `Source/SVGIconImageList.inc`
-2. For VCL: Enable ONE of: `Image32_SVGEngine`, `SVGMagic_Engine` or `Skia_SVGEngine`; `PreferNativeSvgSupport` can be added on top of it (Direct2D where available, that engine as fallback)
+2. For VCL: Enable ONE of: `Image32_SVGEngine`, `SVGMagic_Engine`, `Skia_SVGEngine` or `Graphics32_SVGEngine`; `PreferNativeSvgSupport` can be added on top of it (Direct2D where available, that engine as fallback)
 3. For FMX: Enable ONE of: `FMX_Image32_SVGEngine` or `FMX_Skia_SVGEngine`
 4. Rebuild all packages in order (runtime before design-time)
 5. Reinstall design-time packages in IDE
@@ -277,6 +286,12 @@ The `Setup/` directory contains InnoSetup scripts for automatic installation:
 - Version: 4.9 (as of latest update)
 - Provides native Delphi SVG rendering
 
+### Graphics32 Library
+- Location: `Graphics32/` directory (included: `Source` of https://github.com/graphics32/graphics32, commit c789117c of 12 Dec 2026; local changes are marked with `// SVGIconImageList:` and must be kept when the sources are updated)
+- License: MPL 1.1 or LGPL 2.1 with linking exception
+- Version: 4.0 (with native SVG support)
+- Available as optional VCL engine via `{$DEFINE Graphics32_SVGEngine}`
+
 ### Skia4Delphi (Optional)
 - NOT included - must be installed separately
 - Only needed if using Skia engine
@@ -295,7 +310,7 @@ The `Setup/` directory contains InnoSetup scripts for automatic installation:
 
 Automated tests (DUnitX, Delphi 13) are in `Test/`, laid out like KittoX's test suite:
 - `Test/run_tests.cmd [Win32|Win64] [Debug|Release]` builds and runs everything (default Win64/Debug, with range and overflow checks on); exit code 0 = all passed
-- `Test/Projects/D13/SVGIconImageListTests` - VCL: the ISVG contract checked against every engine (Image32, SVGMagic, Skia, D2D, via `[AllEngines]`) and the VCL components
+- `Test/Projects/D13/SVGIconImageListTests` - VCL: the ISVG contract checked against every engine (Image32, SVGMagic, Skia, D2D, Graphics32, via `[AllEngines]`) and the VCL components
 - `Test/Projects/D13/SVGIconImageListFMXTests` - FMX components (FMX engine selected by the .inc)
 - `Test/Projects/D13/EngineConfigCheck` - builds the library with `PreferNativeSvgSupport` defined and checks the global factory renders
 - Sources in `Test/Source`, reports (NUnit XML) in `Test/Bin/<platform>/<config>`
