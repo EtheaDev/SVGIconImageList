@@ -125,6 +125,7 @@ procedure TfrmBenchmark.BenchmarkDraw;
         LRect := TRect.Create(0, 0, Round(LSize), Round(LSize));
 
         SvgIconImageCollection.Draw(ACanvas, LRect, 0, KeepAspectCheckBox.Checked);
+        Application.ProcessMessages; // Necessary to avoid DWM Ghosting
       end;
   end;
 
@@ -134,8 +135,8 @@ begin
   // Benchmark Draw
   if chkDrawVisible.Checked then
   begin
+    BenchMarkImage.Invalidate;
     DrawOnCanvas(TCanvasImage(BenchMarkImage).Canvas);
-    BenchMarkImage.Repaint;
   end
   else
     begin
@@ -175,6 +176,7 @@ begin
         LSvg := GlobalSvgFactory.NewSvg;
         LSvg.Source := FSvgSource;
         SVGIconImageCollection.Add(LSvg, '');
+        Application.ProcessMessages; // Necessary to avoid DWM Ghosting
       end;
   finally
     SVGIconImageCollection.SVGIconItems.EndUpdate;
@@ -222,6 +224,7 @@ begin
   else
     begin
       FInBenchmark := true;
+      Enabled := False; // Disable UI while we execute so ProcessMessages doesn't cause UI recursion
       try
         SVGIconImage.ImageIndex := -1;
 
@@ -243,6 +246,7 @@ begin
         SVGIconImage.ImageIndex := 0;
       finally
         FInBenchmark := false;
+        Enabled := True;
       end;
     end;
 end;
@@ -381,23 +385,29 @@ begin
   SetFactory(AFactory);
 
   PrepareBenchmark('');
+  try
 
-  Benchmark(BenchmarkLoad);
-  Benchmark(BenchmarkDraw);
+    Benchmark(BenchmarkLoad);
+    Benchmark(BenchmarkDraw);
 
-  if chkGrayScale.Checked then
-    begin
-      Benchmark(BenchmarkGrayScale);
-      Benchmark(BenchmarkDraw);
-    end;
+    if chkGrayScale.Checked then
+      begin
+        Benchmark(BenchmarkGrayScale);
+        Benchmark(BenchmarkDraw);
+      end;
 
-  if chkFixedColor.Checked then
-    begin
-      Benchmark(BenchmarkFixedColor);
-      Benchmark(BenchmarkDraw);
-    end;
+    if chkFixedColor.Checked then
+      begin
+        Benchmark(BenchmarkFixedColor);
+        Benchmark(BenchmarkDraw);
+      end;
 
-  LogTicks(FLine, FStartTick);
+    LogTicks(FLine, FStartTick);
+
+  except
+    on E: Exception do
+      memOutput.Lines[memOutput.Lines.Count - 1] := FLine + ' Failed: ' + E.Message;
+  end;
 end;
 
 procedure TfrmBenchmark.SetFactory(AFactory: TSVGFactory);
