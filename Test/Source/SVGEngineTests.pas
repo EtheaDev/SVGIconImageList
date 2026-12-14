@@ -134,6 +134,33 @@ type
     procedure Paint_EmptyDocument_LeavesBackgroundUntouched(const AEngine: string);
 
     /// <summary>
+    ///  Regression (SVGMagic, issue #368). The icon was drawn on an opaque
+    ///  white background: the temporary bitmap of the engine was not cleared.
+    ///  The other tests paint on white, so they could not see it.
+    /// </summary>
+    [Test]
+    [AllEngines]
+    procedure Paint_OutlineOnColoredBackground_KeepsTheBackground(const AEngine: string);
+
+    /// <summary>
+    ///  Regression (SVGMagic). GDI+ leaves premultiplied pixels and the engine
+    ///  multiplied them by alpha once more: half-transparent fills and the
+    ///  anti-aliased edges came out darker than they should.
+    /// </summary>
+    [Test]
+    [AllEngines]
+    procedure Paint_HalfTransparentFill_BlendsWithBackground(const AEngine: string);
+
+    /// <summary>
+    ///  Regression (SVGMagic). The drawing was shifted by half a pixel to the
+    ///  right and to the bottom (GDI+ puts the coordinates on the pixel
+    ///  centers), so an edge lying on a pixel boundary was blurred.
+    /// </summary>
+    [Test]
+    [AllEngines]
+    procedure Paint_EdgeOnPixelBoundary_IsSharp(const AEngine: string);
+
+    /// <summary>
     ///  Regression (Image32, Skia). An opacity outside 0..1 overflowed the
     ///  Byte it is converted to: ERangeError with range checking on,
     ///  wrap-around without.
@@ -148,6 +175,25 @@ type
     /// </summary>
     [Test]
     procedure Graphics32_KeepAspectRatio_WinsOverPreserveAspectRatioNone;
+    /// <summary>
+    ///  A square document in a wide rectangle is centered, and the two empty
+    ///  bands at its sides (that the engine does not blend) keep the background.
+    /// </summary>
+    [Test]
+    procedure Graphics32_WideRectangle_ImageIsCenteredAndSidesAreUntouched;
+    /// <summary>
+    ///  The bands at the sides of the image are skipped only when they are
+    ///  empty: a document that draws outside its viewBox is still painted there.
+    /// </summary>
+    [Test]
+    procedure Graphics32_WideRectangle_DrawingOutsideTheViewBoxIsKept;
+    /// <summary>
+    ///  Regression. Every document kept its own bitmap, that is two GDI
+    ///  objects: with the limit of 10.000 GDI objects of a process, PaintTo
+    ///  raised an exception after about 5.000 documents painted.
+    /// </summary>
+    [Test]
+    procedure Graphics32_ManyDocuments_DoNotExhaustTheGdiObjects;
   end;
 
   [TestFixture]
@@ -399,6 +445,7 @@ implementation
 
 uses
   System.Math,
+  System.Types,
   Xml.XMLIntf,
   Xml.XMLDoc,
   Winapi.ActiveX,
@@ -563,6 +610,141 @@ begin
   LSVG.Clear;
   TSVGTestUtils.AssertRenderedPixel(LSVG, 50, 50, clPureYellow, 'center',
     100, clPureYellow);
+end;
+
+procedure TSVGEngineRenderTests.Paint_OutlineOnColoredBackground_KeepsTheBackground(
+  const AEngine: string);
+var
+  LBitmap: TBitmap;
+begin
+  LBitmap := TSVGTestUtils.Render(TSVGTestUtils.SvgOf(AEngine, SVG_OUTLINE_SQUARE),
+    100, 100, clPureYellow);
+  try
+    TSVGTestUtils.AssertPixel(LBitmap, 50, 50, clPureYellow, 'inside the outline');
+    TSVGTestUtils.AssertPixel(LBitmap, 15, 50, clPureBlue, 'on the stroke');
+  finally
+    LBitmap.Free;
+  end;
+end;
+
+procedure TSVGEngineRenderTests.Paint_HalfTransparentFill_BlendsWithBackground(
+  const AEngine: string);
+const
+  SVG_HALF_RED =
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">' +
+    '<rect x="0" y="0" width="100" height="100" fill="#FF0000" fill-opacity="0.5"/></svg>';
+var
+  LSVG: ISVG;
+begin
+  TSVGTestUtils.AssertRenderedPixel(
+    TSVGTestUtils.SvgOf(AEngine, SVG_HALF_RED), 50, 50, RGB(255, 128, 128), 'center');
+  // The opacity of the engine on top of the one of the fill: a quarter
+  LSVG := TSVGTestUtils.SvgOf(AEngine, SVG_HALF_RED);
+  LSVG.Opacity := 0.5;
+  TSVGTestUtils.AssertRenderedPixel(LSVG, 50, 50, RGB(255, 191, 191), 'center, half opacity');
+end;
+
+procedure TSVGEngineRenderTests.Paint_EdgeOnPixelBoundary_IsSharp(
+  const AEngine: string);
+const
+  SVG_LEFT_HALF =
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">' +
+    '<rect x="0" y="0" width="5" height="5" fill="#0000FF"/></svg>';
+var
+  LBitmap: TBitmap;
+begin
+  LBitmap := TSVGTestUtils.Render(TSVGTestUtils.SvgOf(AEngine, SVG_LEFT_HALF), 100, 100);
+  try
+    TSVGTestUtils.AssertPixel(LBitmap, 0, 0, clPureBlue, 'top left corner');
+    TSVGTestUtils.AssertPixel(LBitmap, 49, 25, clPureBlue, 'last column of the rectangle');
+    TSVGTestUtils.AssertPixel(LBitmap, 50, 25, clPureWhite, 'first column after it');
+    TSVGTestUtils.AssertPixel(LBitmap, 25, 49, clPureBlue, 'last row of the rectangle');
+    TSVGTestUtils.AssertPixel(LBitmap, 25, 50, clPureWhite, 'first row after it');
+  finally
+    LBitmap.Free;
+  end;
+end;
+
+procedure TSVGEngineRenderTests.Graphics32_WideRectangle_ImageIsCenteredAndSidesAreUntouched;
+var
+  LSVG: ISVG;
+  LBitmap: TBitmap;
+begin
+  LSVG := TSVGTestUtils.SvgOf(ENGINE_GRAPHICS32, SVG_RED_SQUARE);
+  // The image is 100 pixels wide, from 50 to 150
+  LBitmap := TSVGTestUtils.Render(LSVG, 200, 100, clPureYellow);
+  try
+    TSVGTestUtils.AssertPixel(LBitmap, 100, 50, clPureRed, 'center');
+    TSVGTestUtils.AssertPixel(LBitmap, 52, 50, clPureRed, 'left edge of the image');
+    TSVGTestUtils.AssertPixel(LBitmap, 147, 50, clPureRed, 'right edge of the image');
+    TSVGTestUtils.AssertPixel(LBitmap, 47, 50, clPureYellow, 'left band');
+    TSVGTestUtils.AssertPixel(LBitmap, 152, 50, clPureYellow, 'right band');
+  finally
+    LBitmap.Free;
+  end;
+  // The same in a tall rectangle, with half opacity (pixels are adjusted
+  // only inside the image)
+  LSVG.Opacity := 0.5;
+  LBitmap := TSVGTestUtils.Render(LSVG, 100, 200, clPureWhite);
+  try
+    TSVGTestUtils.AssertPixel(LBitmap, 50, 100, RGB(255, 128, 128), 'center, half opacity');
+    TSVGTestUtils.AssertPixel(LBitmap, 50, 47, clPureWhite, 'top band');
+    TSVGTestUtils.AssertPixel(LBitmap, 50, 152, clPureWhite, 'bottom band');
+  finally
+    LBitmap.Free;
+  end;
+end;
+
+procedure TSVGEngineRenderTests.Graphics32_WideRectangle_DrawingOutsideTheViewBoxIsKept;
+const
+  SVG_OUTSIDE_THE_VIEWBOX =
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">' +
+    '<rect x="0" y="0" width="100" height="100" fill="#FF0000"/>' +
+    '<rect x="-40" y="0" width="40" height="100" fill="#0000FF"/></svg>';
+var
+  LBitmap: TBitmap;
+begin
+  // The image is 100 pixels wide, from 50 to 150: the blue rectangle is
+  // outside the viewBox, from 10 to 50
+  LBitmap := TSVGTestUtils.Render(
+    TSVGTestUtils.SvgOf(ENGINE_GRAPHICS32, SVG_OUTSIDE_THE_VIEWBOX), 200, 100);
+  try
+    TSVGTestUtils.AssertPixel(LBitmap, 100, 50, clPureRed, 'center');
+    TSVGTestUtils.AssertPixel(LBitmap, 30, 50, clPureBlue, 'outside the viewBox');
+    TSVGTestUtils.AssertPixel(LBitmap, 170, 50, clPureWhite, 'right band');
+  finally
+    LBitmap.Free;
+  end;
+end;
+
+procedure TSVGEngineRenderTests.Graphics32_ManyDocuments_DoNotExhaustTheGdiObjects;
+const
+  DOCUMENTS = 6000;
+var
+  LItems: TArray<ISVG>;
+  LBitmap: TBitmap;
+  I: Integer;
+  LGdiBefore, LGdiAfter: Cardinal;
+begin
+  SetLength(LItems, DOCUMENTS);
+  LBitmap := TBitmap.Create;
+  try
+    LBitmap.PixelFormat := pf32bit;
+    LBitmap.SetSize(16, 16);
+    LGdiBefore := GetGuiResources(GetCurrentProcess, GR_GDIOBJECTS);
+    for I := 0 to DOCUMENTS - 1 do
+    begin
+      LItems[I] := TSVGTestUtils.SvgOf(ENGINE_GRAPHICS32, SVG_RED_SQUARE);
+      // An exception here fails the test
+      LItems[I].PaintTo(LBitmap.Canvas.Handle, TRectF.Create(0, 0, 16, 16), True);
+    end;
+    LGdiAfter := GetGuiResources(GetCurrentProcess, GR_GDIOBJECTS);
+    Assert.IsTrue(LGdiAfter < LGdiBefore + 100,
+      Format('GDI objects grew from %d to %d', [LGdiBefore, LGdiAfter]));
+    TSVGTestUtils.AssertPixel(LBitmap, 8, 8, clPureRed, 'last document painted');
+  finally
+    LBitmap.Free;
+  end;
 end;
 
 procedure TSVGEngineRenderTests.Graphics32_KeepAspectRatio_WinsOverPreserveAspectRatioNone;

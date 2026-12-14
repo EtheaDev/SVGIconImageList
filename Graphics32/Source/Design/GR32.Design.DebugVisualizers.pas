@@ -85,7 +85,6 @@ type
     procedure ThreadNotify(Reason: TOTANotifyReason);
     procedure EvaluateComplete(const ExprStr, ResultStr: string; CanModify: Boolean;
       ResultAddress, ResultSize: Cardinal; ReturnCode: Integer); overload;
-// SVGIconImageList: the misspelled method is in the ToolsAPI of Delphi 10.3 too
 {$if (CompilerVersion <= 33.0)}
     procedure EvaluteComplete(const ExprStr, ResultStr: string; CanModify: Boolean;
       ResultAddress, ResultSize: Cardinal; ReturnCode: Integer); // Nice going Embarcadero!
@@ -386,7 +385,6 @@ begin
     LongWord(ResultSize), ReturnCode);
 end;
 
-// SVGIconImageList: the misspelled method is in the ToolsAPI of Delphi 10.3 too
 {$if (CompilerVersion <= 33.0)}
 procedure TGraphics32DebuggerVisualizer.EvaluteComplete(const ExprStr, ResultStr: string; CanModify: Boolean;
   ResultAddress, ResultSize: Cardinal; ReturnCode: Integer);

@@ -3743,7 +3743,13 @@ begin
 
     // enable antialiasing, if needed
     if (antialiasing) then
+    begin
         pGraphics.SetSmoothingMode(SmoothingModeAntiAlias);
+        // SVGIconImageList: SVG coordinates are on the pixel edges, while GDI+ by default puts
+        // them on the pixel centers: without this the whole drawing is shifted by half a pixel
+        // to the right and to the bottom, and the edges that fall on a pixel boundary are blurred
+        pGraphics.SetPixelOffsetMode(PixelOffsetModeHalf);
+    end;
 
     // draw all elements contained in SVG
     Result := DrawElements(pSVG.Parser.ElementList, pos, scale, scale, antialiasing, False,
@@ -3785,7 +3791,13 @@ begin
 
     // enable antialiasing, if needed
     if (antialiasing) then
+    begin
         pGraphics.SetSmoothingMode(SmoothingModeAntiAlias);
+        // SVGIconImageList: SVG coordinates are on the pixel edges, while GDI+ by default puts
+        // them on the pixel centers: without this the whole drawing is shifted by half a pixel
+        // to the right and to the bottom, and the edges that fall on a pixel boundary are blurred
+        pGraphics.SetPixelOffsetMode(PixelOffsetModeHalf);
+    end;
 
     // get source size
     sourceSize := GetSize(pSVG);

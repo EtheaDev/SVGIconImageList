@@ -414,8 +414,11 @@ begin
     Bitmap.PixelFormat := pf32bit;
     Bitmap.SetSize(Round(R.Width), Round(R.Height));
 
-    // Don't clear the bitmap - leave it transparent (like Image32 when fBkgndColor = clNone32)
-    // TBitmap with pf32bit has transparent pixels by default (alpha = 0)
+    // A new TBitmap is filled with opaque white (alpha = 255): the pixels
+    // must be cleared, or the whole icon is drawn on a white background
+    // instead of a transparent one (like Image32 when fBkgndColor = clNone32)
+    for Y := 0 to Bitmap.Height - 1 do
+      FillChar(Bitmap.ScanLine[Y]^, Bitmap.Width * SizeOf(TRGBQuad), 0);
 
     // Setup destination rect
     DestRect := TRect.Create(0, 0, Bitmap.Width, Bitmap.Height);
@@ -430,6 +433,10 @@ begin
       fRasterizer.Draw(TempSVG, DestRect, KeepAspectRatio, True, Animation, Bitmap.Canvas)
     else
       fRasterizer.Draw(fSVG, DestRect, KeepAspectRatio, True, Animation, Bitmap.Canvas);
+
+    // GDI+ leaves premultiplied pixels in the bitmap (RGB already multiplied
+    // by alpha), which is what AlphaBlend with AC_SRC_ALPHA expects: grayscale
+    // and opacity below keep them premultiplied
 
     // Apply grayscale if needed (similar to Image32.Grayscale)
     if FGrayScale then
@@ -461,27 +468,14 @@ begin
         Row := Bitmap.ScanLine[Y];
         for X := 0 to Bitmap.Width - 1 do
         begin
-          // Reduce opacity by multiplying alpha channel
+          // Reduce opacity: the pixels are premultiplied, so the colour
+          // channels are scaled together with the alpha channel
           Row^.rgbReserved := Round(Row^.rgbReserved * FOpacity);
+          Row^.rgbRed := Round(Row^.rgbRed * FOpacity);
+          Row^.rgbGreen := Round(Row^.rgbGreen * FOpacity);
+          Row^.rgbBlue := Round(Row^.rgbBlue * FOpacity);
           Inc(Row);
         end;
-      end;
-    end;
-
-    // Premultiply alpha before AlphaBlend (required by AC_SRC_ALPHA like Image32 does)
-    for Y := 0 to Bitmap.Height - 1 do
-    begin
-      Row := Bitmap.ScanLine[Y];
-      for X := 0 to Bitmap.Width - 1 do
-      begin
-        if Row^.rgbReserved > 0 then
-        begin
-          // Premultiply: RGB = RGB * Alpha / 255
-          Row^.rgbRed := (Row^.rgbRed * Row^.rgbReserved) div 255;
-          Row^.rgbGreen := (Row^.rgbGreen * Row^.rgbReserved) div 255;
-          Row^.rgbBlue := (Row^.rgbBlue * Row^.rgbReserved) div 255;
-        end;
-        Inc(Row);
       end;
     end;
 

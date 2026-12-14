@@ -1461,7 +1461,7 @@ type
 
 {$ifndef FPC}
     procedure ScaleForPPI(NewPPI: Integer); override;
-// SVGIconImageList: TControl.ScaleValue and TControl.ClientToScreen(TRect)
+// TControl.ScaleValue and TControl.ClientToScreen(TRect)
 // were introduced in Delphi 10.4
 {$if (CompilerVersion < 34.0)}
     function ScaleValue(Value: integer): integer;
@@ -4633,7 +4633,7 @@ begin
   DoChangeScale(NewPPI, CurrentPPI);
 end;
 
-// SVGIconImageList: TControl.ScaleValue and TControl.ClientToScreen(TRect)
+// TControl.ScaleValue and TControl.ClientToScreen(TRect)
 // were introduced in Delphi 10.4
 {$if (CompilerVersion < 34.0)}
 function TCustomTrackBar32.ScaleValue(Value: integer): integer;

@@ -31,17 +31,26 @@ Uses
   System.SysUtils,
   System.Classes,
   System.Math,
+  System.SyncObjs,
   GR32,              //Add this search path to use the Graphics32 engine:
   GR32.SVG.Types,    //- SVGIconImageList\Graphics32\Source
   GR32.SVG.Tree,
   GR32.SVG.Renderer;
+
+var
+  //The bitmap where the documents are rendered is shared by all of them:
+  //a TBitmap32 holds two GDI objects (a bitmap and a device context) and a
+  //process can have 10.000 of them at most, so a bitmap for each document
+  //made the painting fail after about 5.000 documents (and kept in memory
+  //the pixels of every icon painted). PaintTo uses it inside GBitmapLock
+  GBitmap: TBitmap32;
+  GBitmapLock: TCriticalSection;
 
 type
   TGraphics32SVG = class(TInterfacedObject, ISVG)
   private
     FRoot: TSvgDocumentNode;
     FRenderer: TSvgRenderer;
-    FBitmap: TBitmap32;
     FSource: String;
     FWidth: Single;
     FHeight: Single;
@@ -80,7 +89,8 @@ type
     function HasFixedColor: Boolean;
     procedure PrepareRootColor;
     procedure ApplyColorToRoot(const AColor: TColor32);
-    procedure AdjustPixels;
+    function ImageArea(const AAspect: TSvgPreserveAspectRatio): TRect;
+    procedure AdjustPixels(const AArea: TRect);
   public
     constructor Create;
     destructor Destroy; override;
@@ -101,7 +111,6 @@ constructor TGraphics32SVG.Create;
 begin
   inherited;
   FRenderer := TSvgRenderer.Create;
-  FBitmap := TBitmap32.Create;
   FFixedColor := TColors.SysDefault; // clDefault
   FOpacity := 1.0;
 end;
@@ -110,7 +119,6 @@ destructor TGraphics32SVG.Destroy;
 begin
   FRoot.Free;
   FRenderer.Free;
-  FBitmap.Free;
   inherited;
 end;
 
@@ -317,9 +325,77 @@ begin
   end;
 end;
 
-procedure TGraphics32SVG.AdjustPixels;
+function TGraphics32SVG.ImageArea(const AAspect: TSvgPreserveAspectRatio): TRect;
 var
-  I: Integer;
+  LWidth, LHeight, X, Y: Integer;
+  LViewBox: TSvgViewBox;
+  LScale, LFitWidth, LFitHeight: Single;
+  LArea: TRect;
+  LPixel: PColor32;
+
+  function IsEmpty(const AFrom: PColor32; const ACount: Integer): Boolean;
+  var
+    I: Integer;
+    P: PColor32;
+  begin
+    P := AFrom;
+    for I := 1 to ACount do
+    begin
+      if P^ <> 0 then
+        Exit(False);
+      Inc(P);
+    end;
+    Result := True;
+  end;
+
+begin
+  //When the rectangle has not the proportions of the document, the image
+  //centered into it leaves two empty bands, that need not be adjusted and
+  //blended: the area to paint is the one of the viewBox, rounded to whole
+  //pixels (idea of Anders Melander). The bands are skipped only when they
+  //are really empty: a document can draw outside its viewBox
+  LWidth := GBitmap.Width;
+  LHeight := GBitmap.Height;
+  Result := Rect(0, 0, LWidth, LHeight);
+  LViewBox := FRoot.ViewBox;
+  if (AAspect.Align <> saXMidYMid) or (AAspect.MeetOrSlice <> msMeet) or
+    not LViewBox.IsValid or (LViewBox.Width <= 0) or (LViewBox.Height <= 0) then
+    Exit;
+  LScale := Min(LWidth / LViewBox.Width, LHeight / LViewBox.Height);
+  LFitWidth := LViewBox.Width * LScale;
+  LFitHeight := LViewBox.Height * LScale;
+  LArea.Left := Max(0, Floor((LWidth - LFitWidth) / 2));
+  LArea.Top := Max(0, Floor((LHeight - LFitHeight) / 2));
+  LArea.Right := Min(LWidth, Ceil((LWidth + LFitWidth) / 2));
+  LArea.Bottom := Min(LHeight, Ceil((LHeight + LFitHeight) / 2));
+  if (LArea.Width <= 0) or (LArea.Height <= 0) or
+    ((LArea.Width = LWidth) and (LArea.Height = LHeight)) then
+    Exit;
+
+  LPixel := PColor32(GBitmap.Bits);
+  for Y := 0 to LHeight - 1 do
+  begin
+    if (Y < LArea.Top) or (Y >= LArea.Bottom) then
+    begin
+      if not IsEmpty(LPixel, LWidth) then
+        Exit;
+    end
+    else
+    begin
+      if not IsEmpty(LPixel, LArea.Left) then
+        Exit;
+      X := LArea.Right;
+      if not IsEmpty(PColor32(PByte(LPixel) + X * SizeOf(TColor32)), LWidth - X) then
+        Exit;
+    end;
+    Inc(LPixel, LWidth);
+  end;
+  Result := LArea;
+end;
+
+procedure TGraphics32SVG.AdjustPixels(const AArea: TRect);
+var
+  X, Y: Integer;
   LPixel: PColor32Entry;
   LGray, LAlpha: Cardinal;
   LOpacity: Cardinal;
@@ -332,38 +408,42 @@ begin
     not FApplyFixedColorToRootOnly;
   LFixed := TColor32Entry(Color32(FFixedColor));
   LOpacity := Round(FOpacity * 255);
-  LPixel := PColor32Entry(FBitmap.Bits);
-  for I := 0 to FBitmap.Width * FBitmap.Height - 1 do
+  for Y := AArea.Top to AArea.Bottom - 1 do
   begin
-    LAlpha := LPixel.A;
-    if LAlpha <> 0 then
+    LPixel := PColor32Entry(GBitmap.ScanLine[Y]);
+    Inc(LPixel, AArea.Left);
+    for X := AArea.Left to AArea.Right - 1 do
     begin
-      if FGrayScale then
+      LAlpha := LPixel.A;
+      if LAlpha <> 0 then
       begin
-        LGray := (LPixel.R * 77 + LPixel.G * 151 + LPixel.B * 28) shr 8;
-        LPixel.R := LGray;
-        LPixel.G := LGray;
-        LPixel.B := LGray;
+        if FGrayScale then
+        begin
+          LGray := (LPixel.R * 77 + LPixel.G * 151 + LPixel.B * 28) shr 8;
+          LPixel.R := LGray;
+          LPixel.G := LGray;
+          LPixel.B := LGray;
+        end
+        else if LUseFixed then
+        begin
+          LPixel.R := LFixed.R;
+          LPixel.G := LFixed.G;
+          LPixel.B := LFixed.B;
+        end;
+        if LOpacity <> 255 then
+          LAlpha := (LAlpha * LOpacity + 127) div 255;
+        if LAlpha <> 255 then
+        begin
+          LPixel.R := (LPixel.R * LAlpha + 127) div 255;
+          LPixel.G := (LPixel.G * LAlpha + 127) div 255;
+          LPixel.B := (LPixel.B * LAlpha + 127) div 255;
+          LPixel.A := LAlpha;
+        end;
       end
-      else if LUseFixed then
-      begin
-        LPixel.R := LFixed.R;
-        LPixel.G := LFixed.G;
-        LPixel.B := LFixed.B;
-      end;
-      if LOpacity <> 255 then
-        LAlpha := (LAlpha * LOpacity + 127) div 255;
-      if LAlpha <> 255 then
-      begin
-        LPixel.R := (LPixel.R * LAlpha + 127) div 255;
-        LPixel.G := (LPixel.G * LAlpha + 127) div 255;
-        LPixel.B := (LPixel.B * LAlpha + 127) div 255;
-        LPixel.A := LAlpha;
-      end;
-    end
-    else
-      LPixel.ARGB := 0;
-    Inc(LPixel);
+      else
+        LPixel.ARGB := 0;
+      Inc(LPixel);
+    end;
   end;
 end;
 
@@ -374,6 +454,7 @@ const
 var
   LWidth, LHeight: Integer;
   LAspect: TSvgPreserveAspectRatio;
+  LArea: TRect;
 begin
   LWidth := Round(R.Width);
   LHeight := Round(R.Height);
@@ -384,26 +465,35 @@ begin
   if IsEmpty then
     Exit;
 
-  FBitmap.SetSize(LWidth, LHeight);
-  FBitmap.Clear(0);
+  GBitmapLock.Enter;
+  try
+    if GBitmap = nil then
+      GBitmap := TBitmap32.Create;
+    GBitmap.SetSize(LWidth, LHeight);
+    GBitmap.Clear(0);
 
-  //Without KeepAspectRatio the image fills the whole rectangle; with it
-  //the document is scaled and aligned as its preserveAspectRatio says
-  //(xMidYMid meet by default). A document that says "none" (e.g. the
-  //playing cards) is centered: KeepAspectRatio wins, as for the other engines
-  LAspect := FRoot.PreserveAspectRatio;
-  if not KeepAspectRatio then
-    LAspect.Align := saNone
-  else if LAspect.Align = saNone then
-    LAspect := TSvgPreserveAspectRatio.Default;
-  FRenderer.OverridePreserveAspectRatio := True;
-  FRenderer.PreserveAspectRatioOverride := LAspect;
-  FRenderer.RenderDocument(FBitmap, FRoot, FloatRect(0, 0, LWidth, LHeight));
+    //Without KeepAspectRatio the image fills the whole rectangle; with it
+    //the document is scaled and aligned as its preserveAspectRatio says
+    //(xMidYMid meet by default). A document that says "none" (e.g. the
+    //playing cards) is centered: KeepAspectRatio wins, as for the other engines
+    LAspect := FRoot.PreserveAspectRatio;
+    if not KeepAspectRatio then
+      LAspect.Align := saNone
+    else if LAspect.Align = saNone then
+      LAspect := TSvgPreserveAspectRatio.Default;
+    FRenderer.OverridePreserveAspectRatio := True;
+    FRenderer.PreserveAspectRatioOverride := LAspect;
+    FRenderer.RenderDocument(GBitmap, FRoot, FloatRect(0, 0, LWidth, LHeight));
 
-  AdjustPixels;
+    LArea := ImageArea(LAspect);
+    AdjustPixels(LArea);
 
-  Winapi.Windows.AlphaBlend(DC, Round(R.Left), Round(R.Top), LWidth, LHeight,
-    FBitmap.Handle, 0, 0, LWidth, LHeight, BLEND);
+    Winapi.Windows.AlphaBlend(DC, Round(R.Left) + LArea.Left, Round(R.Top) + LArea.Top,
+      LArea.Width, LArea.Height, GBitmap.Handle, LArea.Left, LArea.Top,
+      LArea.Width, LArea.Height, BLEND);
+  finally
+    GBitmapLock.Leave;
+  end;
 end;
 
 procedure TGraphics32SVG.SaveToFile(const FileName: string);
@@ -489,5 +579,12 @@ function GetGraphics32SVGFactory: ISVGFactory;
 begin
   Result := TGraphics32SVGFactory.Create;
 end;
+
+initialization
+  GBitmapLock := TCriticalSection.Create;
+
+finalization
+  FreeAndNil(GBitmap);
+  FreeAndNil(GBitmapLock);
 
 end.

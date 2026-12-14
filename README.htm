@@ -197,7 +197,7 @@ pre.mermaid{
 <p>By Default Image32_SVGEngine is enabled for VCL and FMX_Image32_SVGEngine for FMX.</p>
 <p><strong>Note:</strong> SVGMagic is the only engine that fully supports animated SVG files, making it the ideal choice for applications requiring SVG animations.</p>
 <h2 id="performance-comparison">Performance comparison</h2>
-<p>These tables show the time needed to load and draw once every icon of a set, measured with the BenchmarkConsole demo (<code>Demo\BenchmarkConsole</code>), that uses the engines without any GUI: every SVG is parsed and then painted on a 32 bit memory bitmap, as the components do. Times in milliseconds (best of three runs, Win64, Delphi 13), lower is better.</p>
+<p>These tables show the time needed to load and draw once every icon of a set, measured with the BenchmarkConsole demo (<code>Demo\BenchmarkConsole</code>), that uses the engines without any GUI: every SVG is parsed and then painted on a 32 bit memory bitmap, as the components do. Times in milliseconds (best of five runs, Win64, Delphi 13), lower is better.</p>
 <p><strong>Icons of 32x32 pixels</strong></p>
 <table>
 <thead>
@@ -215,38 +215,38 @@ pre.mermaid{
 <tr>
 <td align="right">336</td>
 <td align="left">Flat-Color-Icons</td>
-<td align="right">21ms</td>
-<td align="right">20ms</td>
-<td align="right">33ms</td>
-<td align="right">102ms</td>
-<td align="right">150ms</td>
+<td align="right">40ms</td>
+<td align="right">28ms</td>
+<td align="right">51ms</td>
+<td align="right">156ms</td>
+<td align="right">272ms</td>
 </tr>
 <tr>
 <td align="right">655</td>
 <td align="left">Papirus</td>
-<td align="right">148ms</td>
-<td align="right">192ms</td>
-<td align="right">348ms</td>
-<td align="right">260ms<sup>(1)</sup></td>
-<td align="right">905ms</td>
+<td align="right">307ms</td>
+<td align="right">235ms</td>
+<td align="right">679ms</td>
+<td align="right">437ms<sup>(1)</sup></td>
+<td align="right">1711ms</td>
 </tr>
 <tr>
 <td align="right">56</td>
 <td align="left">Playing-Cards</td>
-<td align="right">22ms</td>
-<td align="right">18ms</td>
+<td align="right">47ms</td>
+<td align="right">31ms</td>
 <td align="right">n/a<sup>(2)</sup></td>
-<td align="right">18ms</td>
+<td align="right">26ms</td>
 <td align="right">n/a<sup>(2)</sup></td>
 </tr>
 <tr>
 <td align="right">45</td>
 <td align="left">Samples (svg_examples)</td>
-<td align="right">115ms</td>
-<td align="right">79ms</td>
-<td align="right">107ms</td>
+<td align="right">230ms</td>
 <td align="right">137ms</td>
-<td align="right">623ms</td>
+<td align="right">207ms</td>
+<td align="right">254ms</td>
+<td align="right">1200ms</td>
 </tr>
 </tbody>
 </table>
@@ -267,42 +267,42 @@ pre.mermaid{
 <tr>
 <td align="right">336</td>
 <td align="left">Flat-Color-Icons</td>
-<td align="right">51ms</td>
-<td align="right">48ms</td>
-<td align="right">47ms</td>
-<td align="right">117ms</td>
-<td align="right">208ms</td>
+<td align="right">89ms</td>
+<td align="right">67ms</td>
+<td align="right">81ms</td>
+<td align="right">195ms</td>
+<td align="right">352ms</td>
 </tr>
 <tr>
 <td align="right">655</td>
 <td align="left">Papirus</td>
-<td align="right">438ms</td>
-<td align="right">619ms</td>
-<td align="right">1477ms</td>
-<td align="right">309ms<sup>(1)</sup></td>
-<td align="right">1077ms</td>
+<td align="right">832ms</td>
+<td align="right">954ms</td>
+<td align="right">3007ms</td>
+<td align="right">554ms<sup>(1)</sup></td>
+<td align="right">1966ms</td>
 </tr>
 <tr>
 <td align="right">56</td>
 <td align="left">Playing-Cards</td>
-<td align="right">35ms</td>
-<td align="right">45ms</td>
+<td align="right">71ms</td>
+<td align="right">80ms</td>
 <td align="right">n/a<sup>(2)</sup></td>
-<td align="right">21ms</td>
+<td align="right">30ms</td>
 <td align="right">n/a<sup>(2)</sup></td>
 </tr>
 <tr>
 <td align="right">45</td>
 <td align="left">Samples (svg_examples)</td>
-<td align="right">130ms</td>
-<td align="right">107ms</td>
-<td align="right">135ms</td>
-<td align="right">146ms</td>
-<td align="right">636ms</td>
+<td align="right">253ms</td>
+<td align="right">176ms</td>
+<td align="right">295ms</td>
+<td align="right">290ms</td>
+<td align="right">1266ms</td>
 </tr>
 </tbody>
 </table>
-<p>As you can see, the engines perform differently depending on the icons and their complexity. The two native Delphi engines, Image32 and Graphics32, are the fastest on average at the typical sizes of the icons: Graphics32 is faster to parse the SVG, Image32 is faster to draw the complex ones. Changing the FixedColor or the GrayScale of an icon already loaded costs nothing with Graphics32, while Image32 has to parse the SVG again.</p>
+<p>As you can see, the engines perform differently depending on the icons and their complexity. The two native Delphi engines, Image32 and Graphics32, are the fastest on average at the typical sizes of the icons: Graphics32 is the fastest in most of the cases, Image32 is faster to draw the most complex icons at the bigger sizes. Changing the FixedColor or the GrayScale of an icon already loaded costs nothing with Graphics32, while Image32 has to parse the SVG again.</p>
 <p><sup>(1)</sup>Notice that Direct2D does not render the blur effect (that is always slow to calculate) contained in many Papirus icons: this is the reason of its “fast” performance at the bigger sizes.</p>
 <p><sup>(2)</sup>Skia4Delphi and SVGMagic do not draw the playing cards at all, so their times are not comparable.</p>
 <p>You can repeat the measure on your icons, at the sizes you need: <code>BenchmarkConsole &lt;file.svg | folder&gt; -size 16,24,32,48,64,128</code>.</p>
@@ -335,6 +335,19 @@ Notice that those components are “specific” of SVGMagic Library, because the
 <p><img src="./Demo/Images/SupportingDelphi.jpg" alt="Delphi 13 Support" /></p>
 <p>Related links: <a href="https://www.embarcadero.com">embarcadero.com</a> - <a href="https://learndelphi.org">learndelphi.org</a></p>
 <h3 id="release-notes">RELEASE NOTES</h3>
+<p>14 Dec 2026 - version 4.9.1</p>
+<ul>
+<li>Fixed SVGMagic engine: the icons were drawn on a white background instead of a transparent one (issue #368)</li>
+<li>Fixed SVGMagic engine: the drawing was shifted by half a pixel to the right and to the bottom, with blurred edges</li>
+<li>Fixed SVGMagic engine: half-transparent fills and anti-aliased edges were darker than they should be</li>
+<li>Aligned to Graphics32 of 14 Dec 2026: faster SVG rendering, and the fixes made here for Delphi 10.3 and 10.4 are now in the official sources (thanks to Anders Melander)</li>
+<li>Fixed Graphics32 engine: with more than about 5000 icons painted the drawing failed, because every icon kept its own bitmap and the GDI objects of the process ran out; now a single bitmap is shared, with less memory used</li>
+<li>Graphics32 engine: faster drawing of an icon into a rectangle with different proportions (the empty sides are no more processed)</li>
+<li>Performance comparison tables updated with the new measures of the engines</li>
+<li>Benchmark demo: fixed the stutter that penalized the engines executed after the first seconds (thanks to Anders Melander, PR #370)</li>
+<li>Fixed FMX demos that could not be built from the command line (msbuild)</li>
+<li>Added tests to the Test Suite for the SVGMagic fixes and the Graphics32 engine</li>
+</ul>
 <p>13 Dec 2026 - version 4.9.0</p>
 <ul>
 <li>Added new SVG engine for VCL: Graphics32, the native Delphi library that from version 4.0 has its own SVG support (issue #362). The sources of the library are included into the Graphics32 folder together with its official packages (GR32_R and GR32_D, from Delphi 10.2 to Delphi 13)</li>

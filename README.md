@@ -91,27 +91,27 @@ By Default Image32_SVGEngine is enabled for VCL and FMX_Image32_SVGEngine for FM
 
 ## Performance comparison
 
-These tables show the time needed to load and draw once every icon of a set, measured with the BenchmarkConsole demo (`Demo\BenchmarkConsole`), that uses the engines without any GUI: every SVG is parsed and then painted on a 32 bit memory bitmap, as the components do. Times in milliseconds (best of three runs, Win64, Delphi 13), lower is better.
+These tables show the time needed to load and draw once every icon of a set, measured with the BenchmarkConsole demo (`Demo\BenchmarkConsole`), that uses the engines without any GUI: every SVG is parsed and then painted on a 32 bit memory bitmap, as the components do. Times in milliseconds (best of five runs, Win64, Delphi 13), lower is better.
 
 **Icons of 32x32 pixels**
 
 Count | Icon set          | Image32 | Graphics32 | Skia4Delphi | D2D | SVGMagic |
   --: | :--               |     --: |        --: |         --: | --: |      --: |
- 336  | Flat-Color-Icons  |    21ms |       20ms |        33ms | 102ms |  150ms |
- 655  | Papirus           |   148ms |      192ms |       348ms | 260ms<sup>(1)</sup> |  905ms |
-  56  | Playing-Cards     |    22ms |       18ms | n/a<sup>(2)</sup> |  18ms | n/a<sup>(2)</sup> |
-  45  | Samples (svg_examples) | 115ms |   79ms |       107ms | 137ms |  623ms |
+ 336  | Flat-Color-Icons  |    40ms |       28ms |        51ms | 156ms |  272ms |
+ 655  | Papirus           |   307ms |      235ms |       679ms | 437ms<sup>(1)</sup> | 1711ms |
+  56  | Playing-Cards     |    47ms |       31ms | n/a<sup>(2)</sup> | 26ms | n/a<sup>(2)</sup> |
+  45  | Samples (svg_examples) |   230ms |      137ms |       207ms | 254ms | 1200ms |
 
 **Icons of 128x128 pixels**
 
 Count | Icon set          | Image32 | Graphics32 | Skia4Delphi | D2D | SVGMagic |
   --: | :--               |     --: |        --: |         --: | --: |      --: |
- 336  | Flat-Color-Icons  |    51ms |       48ms |        47ms | 117ms |  208ms |
- 655  | Papirus           |   438ms |      619ms |      1477ms | 309ms<sup>(1)</sup> | 1077ms |
-  56  | Playing-Cards     |    35ms |       45ms | n/a<sup>(2)</sup> |  21ms | n/a<sup>(2)</sup> |
-  45  | Samples (svg_examples) | 130ms |  107ms |       135ms | 146ms |  636ms |
+ 336  | Flat-Color-Icons  |    89ms |       67ms |        81ms | 195ms |  352ms |
+ 655  | Papirus           |   832ms |      954ms |      3007ms | 554ms<sup>(1)</sup> | 1966ms |
+  56  | Playing-Cards     |    71ms |       80ms | n/a<sup>(2)</sup> | 30ms | n/a<sup>(2)</sup> |
+  45  | Samples (svg_examples) |   253ms |      176ms |       295ms | 290ms | 1266ms |
 
-As you can see, the engines perform differently depending on the icons and their complexity. The two native Delphi engines, Image32 and Graphics32, are the fastest on average at the typical sizes of the icons: Graphics32 is faster to parse the SVG, Image32 is faster to draw the complex ones. Changing the FixedColor or the GrayScale of an icon already loaded costs nothing with Graphics32, while Image32 has to parse the SVG again.
+As you can see, the engines perform differently depending on the icons and their complexity. The two native Delphi engines, Image32 and Graphics32, are the fastest on average at the typical sizes of the icons: Graphics32 is the fastest in most of the cases, Image32 is faster to draw the most complex icons at the bigger sizes. Changing the FixedColor or the GrayScale of an icon already loaded costs nothing with Graphics32, while Image32 has to parse the SVG again.
 
 <sup>(1)</sup>Notice that Direct2D does not render the blur effect (that is always slow to calculate) contained in many Papirus icons: this is the reason of its "fast" performance at the bigger sizes.
 
@@ -166,6 +166,18 @@ A similar project made by Ethea for Icon Fonts: [https://github.com/EtheaDev/Ico
 Related links: [embarcadero.com](https://www.embarcadero.com) - [learndelphi.org](https://learndelphi.org)
 
 ### RELEASE NOTES
+14 Dec 2026 - version 4.9.1
+- Fixed SVGMagic engine: the icons were drawn on a white background instead of a transparent one (issue #368)
+- Fixed SVGMagic engine: the drawing was shifted by half a pixel to the right and to the bottom, with blurred edges
+- Fixed SVGMagic engine: half-transparent fills and anti-aliased edges were darker than they should be
+- Aligned to Graphics32 of 14 Dec 2026: faster SVG rendering, and the fixes made here for Delphi 10.3 and 10.4 are now in the official sources (thanks to Anders Melander)
+- Fixed Graphics32 engine: with more than about 5000 icons painted the drawing failed, because every icon kept its own bitmap and the GDI objects of the process ran out; now a single bitmap is shared, with less memory used
+- Graphics32 engine: faster drawing of an icon into a rectangle with different proportions (the empty sides are no more processed)
+- Performance comparison tables updated with the new measures of the engines
+- Benchmark demo: fixed the stutter that penalized the engines executed after the first seconds (thanks to Anders Melander, PR #370)
+- Fixed FMX demos that could not be built from the command line (msbuild)
+- Added tests to the Test Suite for the SVGMagic fixes and the Graphics32 engine
+
 13 Dec 2026 - version 4.9.0
 - Added new SVG engine for VCL: Graphics32, the native Delphi library that from version 4.0 has its own SVG support (issue #362). The sources of the library are included into the Graphics32 folder together with its official packages (GR32_R and GR32_D, from Delphi 10.2 to Delphi 13)
 - Graphics32 is available from Delphi 10.2 (the minimum version supported by the library): its rendering matches the one of the browsers and it is the fastest engine on average at the typical sizes of the icons. Image32 remains the default engine: to use Graphics32 enable `{$DEFINE Graphics32_SVGEngine}` in SVGIconImageList.inc
