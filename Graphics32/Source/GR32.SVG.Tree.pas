@@ -66,6 +66,19 @@ type
 
 //------------------------------------------------------------------------------
 //
+//      TSvgMaskType
+//
+//------------------------------------------------------------------------------
+// TSvgMaskType defines how an SVG <mask> element's content is interpreted
+// (SVG 2 / CSS Masking Level 1 'mask-type' property):
+//
+// - mtLuminance:  Mask values are computed from luminance * alpha (default).
+// - mtAlpha:      Mask values are taken directly from the alpha channel.
+//------------------------------------------------------------------------------
+  TSvgMaskType = (mtLuminance, mtAlpha);
+
+//------------------------------------------------------------------------------
+//
 //      TSvgMarkerUnits
 //
 //------------------------------------------------------------------------------
@@ -196,6 +209,7 @@ type
     procedure SetContextStroke(Value: boolean);
   public
     procedure ApplySpecified(var ADest: TSvgFill);
+    procedure InheritPaint(const ASource: TSvgFill);
 
     property Color: TSvgColor read FColor write SetColor;
     property Opacity: Single read FOpacity write SetOpacity;
@@ -251,6 +265,7 @@ type
     procedure SetContextStroke(Value: boolean);
   public
     procedure ApplySpecified(var ADest: TSvgStroke);
+    procedure InheritPaint(const ASource: TSvgStroke);
     function ResolveDashArray(AFontSize: Single; const AViewport: TFloatRect): TArrayOfFloat;
 
     property Color: TSvgColor read FColor write SetColor;
@@ -351,6 +366,7 @@ type
     attrClipPathUnits,
     attrMaskUnits,
     attrMaskContentUnits,
+    attrMaskType,
     attrPatternUnits,
     attrPatternContentUnits,
     attrPatternTransform,
@@ -430,7 +446,8 @@ type
     attrWhiteSpace,
     attrXmlSpace,
     attrKerning,
-    attrFontKerning
+    attrFontKerning,
+    attrStopColor
   );
 
 //------------------------------------------------------------------------------
@@ -447,7 +464,7 @@ type
 
   TSvgNode = class abstract(TObject)
   private type
-    TSvgNodeProperties = set of (npFontSize, npColorInterpolationFilters, npVisibility, npWhiteSpace);
+    TSvgNodeProperties = set of (npFontSize, npColorInterpolationFilters, npVisibility, npWhiteSpace, npStopColorInherit);
     TSvgNodeState = set of (nsResolving, nsRendering);
   private
     FSpecified: TSvgNodeProperties;
@@ -461,6 +478,7 @@ type
     FClip: TSvgClipRect;
     FOpacity: Single;
     FClipPathID: UTF8String;
+    FClipPathShape: TSvgClipShape;
     FMaskID: UTF8String;
     FResolvedClipPath: TSvgClipPathNode;
     FResolvedMask: TSvgMaskNode;
@@ -471,6 +489,7 @@ type
     FResolvedFilter: TSvgFilterNode;
     FParent: TSvgNode;
     FColor: TSvgColor;
+    FStopColor: TSvgColor;
     FFill: TSvgFill;
     FStroke: TSvgStroke;
     FMarkerStart: UTF8String;
@@ -504,6 +523,7 @@ type
     function GetVisible: Boolean;
     procedure SetVisible(const Value: Boolean);
     function GetIsRendering: boolean;
+    function GetHasClipPath: Boolean;
   protected
     function GetIsDisplayNone: Boolean;
     function GetIsRenderable: Boolean; virtual;
@@ -511,6 +531,8 @@ type
     function GetColor: TSvgColor;
     procedure SetColor(const Value: TSvgColor);
     function GetColor32: TColor32;
+    function GetStopColor: TSvgColor;
+    procedure SetStopColor(const Value: TSvgColor);
     procedure ResolveNode; virtual;
     function DumpNode(Indent: Integer = 0): string; virtual;
     function DumpChildren(Indent: Integer = 0): string; virtual;
@@ -534,9 +556,36 @@ type
     function GetViewportRect: TFloatRect; // Viewport of document node or null. Will likely be removed as we more likely need the render-time viewport
     // GetObjectBoundingBox: Calculates the tight axis-aligned bounding box of the node in local untransformed coordinates.
     function GetObjectBoundingBox(const AViewport: TFloatRect): TFloatRect; overload; virtual;
+    // GetStrokeBoundingBox: Calculates the tight bounding box including stroke width (for CSS stroke-box).
+    function GetStrokeBoundingBox(const AViewport: TFloatRect): TFloatRect; virtual;
     // GetVisualBoundingBox: Calculates visual bounding box including filter region expansions for offscreen surface allocation.
     function GetVisualBoundingBox(const AViewport: TFloatRect): TFloatRect; virtual;
     function CanCull: boolean; virtual; // Is it safe to perform frustum culling on the node?
+    // HandlesOwnOffscreen: Returns True when the node's specialized renderer
+    // (e.g. RenderPathNode, RenderTextNode) computes exact geometry-derived ROI
+    // and objectBoundingBox bounds and performs its own offscreen compositing
+    // (clip-path, mask, opacity, blend mode). When False, TSvgRenderer.RenderNode
+    // handles offscreen surface allocation and compositing generically using
+    // GetVisualBoundingBox / GetObjectBoundingBox.
+    // Dependency: Subclasses returning True MUST invoke TSvgRenderer's offscreen
+    // compositing pipeline themselves; RenderNode bypasses its generic offscreen
+    // path whenever HandlesOwnOffscreen returns True.
+    function HandlesOwnOffscreen: Boolean; virtual;
+    // NeedsOffscreenIsolation: Returns True when the node requires an isolated
+    // offscreen compositing surface due to container-level properties such as
+    // isolation="isolate" or enable-background="new" on non-root containers
+    // (W3C SVG 1.1 §15.2.1).
+    // Dependency: Evaluated by TSvgRenderer.NeedsOffscreenSurface when not
+    // rendering inside a <clipPath>.
+    function NeedsOffscreenIsolation(ADocumentRoot: TSvgNode): Boolean; virtual;
+    // InheritsBlendMode: Returns True for graphics elements (shapes, images,
+    // text) that inherit an ancestor container's mix-blend-mode via
+    // GetEffectiveMixBlendMode and require an offscreen surface whenever the
+    // effective blend mode is non-normal. Container groups return False so a
+    // non-isolated <g mix-blend-mode="..."> passes blending down to its children
+    // without allocating a redundant group offscreen surface.
+    // Dependency: Evaluated by TSvgRenderer.NeedsOffscreenSurface.
+    function InheritsBlendMode: Boolean; virtual;
 {$if defined(UNIT_TEST)}
     function GetObjectBoundingBox: TFloatRect; overload;
 {$ifend}
@@ -547,6 +596,15 @@ type
     function GetRadiiPx(const ARxLength, ARyLength: TSvgLength; const AViewport: TFloatRect; out Rx, Ry: Single): boolean; overload; // AViewport = The nearest viewport
     function GetLetterSpacingPx(const ARefSize: Single = 100.0): Single;
     function GetKerningPx(const ARefSize: Single = 100.0): Single;
+    // GetEffectiveTextDecorations: Returns the union of 'text-decoration' values
+    // declared on this node and all ancestor elements (SVG 1.1 §10.10).
+    function GetEffectiveTextDecorations: TSvgTextDecorations;
+    // GetTextDecorationStyler: Resolves the element whose paint and style
+    // properties govern rendering of ADecoration for this text node.
+    // Returns nil if ADecoration is not active on this node or its ancestors.
+    // Decorations declared on ancestors outside the root <text>/<textArea>
+    // element are styled by the root text element itself.
+    function GetTextDecorationStyler(ADecoration: TSvgTextDecoration; ATextRoot: TSvgNode = nil): TSvgNode;
     procedure ParseAttribute(AKeyword: TSvgAttributeKeyword; const AValue: TValuePUtf8Char; AFromCss: Boolean = False); overload; virtual;
     procedure ParseAttribute(const AName, AValue: TValuePUtf8Char; AFromCss: Boolean = False); overload;
 {$if defined(UNIT_TEST)}
@@ -582,6 +640,8 @@ type
     property Clip: TSvgClipRect read FClip write FClip;
     property Opacity: Single read FOpacity write FOpacity;
     property ClipPathID: UTF8String read FClipPathID write FClipPathID;
+    property ClipPathShape: TSvgClipShape read FClipPathShape write FClipPathShape;
+    property HasClipPath: Boolean read GetHasClipPath;
     property MaskID: UTF8String read FMaskID write FMaskID;
     property ResolvedClipPath: TSvgClipPathNode read FResolvedClipPath write FResolvedClipPath;
     property ResolvedMask: TSvgMaskNode read FResolvedMask write FResolvedMask;
@@ -593,6 +653,7 @@ type
     property Parent: TSvgNode read FParent write SetParent;
     property Color: TSvgColor read GetColor write SetColor;
     property Color32: TColor32 read GetColor32;
+    property StopColor: TSvgColor read GetStopColor write SetStopColor;
     property Fill: TSvgFill read FFill write FFill;
     property Stroke: TSvgStroke read FStroke write FStroke;
     property MarkerStart: UTF8String read FMarkerStart write FMarkerStart;
@@ -657,7 +718,10 @@ type
     destructor Destroy; override;
     function Clone(AParent: TSvgNode = nil): TSvgNode; override;
     function GetObjectBoundingBox(const AViewport: TFloatRect): TFloatRect; override;
+    function GetStrokeBoundingBox(const AViewport: TFloatRect): TFloatRect; override;
     function GetVisualBoundingBox(const AViewport: TFloatRect): TFloatRect; override;
+    function NeedsOffscreenIsolation(ADocumentRoot: TSvgNode): Boolean; override;
+    function InheritsBlendMode: Boolean; override;
     procedure AddChild(AChild: TSvgNode);
     property Children: TObjectList<TSvgNode> read FChildren;
   end;
@@ -998,6 +1062,7 @@ type
     FHeight: TSvgLength;
     FMaskUnits: TSvgGradientUnits;
     FMaskContentUnits: TSvgGradientUnits;
+    FMaskType: TSvgMaskType;
   protected
     function GetIsRenderable: Boolean; override;
     function GetElementTag: UTF8String; override;
@@ -1012,6 +1077,7 @@ type
     property Height: TSvgLength read FHeight write FHeight;
     property MaskUnits: TSvgGradientUnits read FMaskUnits write FMaskUnits;
     property MaskContentUnits: TSvgGradientUnits read FMaskContentUnits write FMaskContentUnits;
+    property MaskType: TSvgMaskType read FMaskType write FMaskType;
     property Specified: TSvgMaskProperties read FSpecified write FSpecified;
   end;
 
@@ -1673,6 +1739,7 @@ type
     constructor Create(AParent: TSvgNode = nil); override;
     destructor Destroy; override;
     function Clone(AParent: TSvgNode = nil): TSvgNode; override;
+    function HandlesOwnOffscreen: Boolean; override;
     function GetObjectBoundingBox(const AViewport: TFloatRect): TFloatRect; overload; override;
     // Note: The array returned by GetPathData is cached. It (or it's elements) must be considered
     // immutable. Do not perform in-place modifications on it.
@@ -2159,6 +2226,16 @@ type
     function GetObjectBoundingBox(const AViewport: TFloatRect): TFloatRect; override;
     function GetVisualBoundingBox(const AViewport: TFloatRect): TFloatRect; override;
     function CanCull: boolean; override;
+    function NeedsOffscreenIsolation(ADocumentRoot: TSvgNode): Boolean; override;
+    function InheritsBlendMode: Boolean; override;
+    // IsTextRoot: Returns True for root text elements (<text>, <textArea>) whose
+    // element-level opacity, clip-path, and mask are composited at the element
+    // level (by RenderNode, RenderTextNode, or RenderFilter), and False for
+    // inline child spans (<tspan>, <textPath>) rendered within a parent text root.
+    // Dependency: TSvgRenderer.RenderTextPathData (GetAccumulatedTextOpacity)
+    // stops accumulating opacity at any node where IsTextRoot returns True so
+    // root text opacity is not applied twice.
+    function IsTextRoot: Boolean; virtual;
     property X: TSvgLength read GetX;
     property Y: TSvgLength read GetY;
     property Dx: TSvgLength read GetDx;
@@ -2189,6 +2266,9 @@ type
   TSvgTextNode = class(TSvgTextPositioningNode)
   protected
     function GetElementTag: UTF8String; override;
+  public
+    function HandlesOwnOffscreen: Boolean; override;
+    function IsTextRoot: Boolean; override;
   end;
 
 
@@ -2252,6 +2332,7 @@ type
     function Clone(AParent: TSvgNode = nil): TSvgNode; override;
     procedure ParseAttribute(AKeyword: TSvgAttributeKeyword; const AValue: TValuePUtf8Char; AFromCss: Boolean = False); overload; override;
     function GetObjectBoundingBox(const AViewport: TFloatRect): TFloatRect; override;
+    function IsTextRoot: Boolean; override;
     property Width: TSvgLength read FWidth write FWidth;
     property Height: TSvgLength read FHeight write FHeight;
   end;
@@ -2882,6 +2963,7 @@ const
     'clipPathUnits',
     'maskUnits',
     'maskContentUnits',
+    'mask-type',
     'patternUnits',
     'patternContentUnits',
     'patternTransform',
@@ -2961,7 +3043,8 @@ const
     'white-space',
     'xml:space',
     'kerning',
-    'font-kerning'
+    'font-kerning',
+    'stop-color'
   );
 
 var
@@ -3060,6 +3143,14 @@ begin
 
   if (fpFillRule in FSpecified) then
     ADest.FillRule := FFillRule;
+end;
+
+procedure TSvgFill.InheritPaint(const ASource: TSvgFill);
+begin
+  FColor := ASource.FColor;
+  FUrl := ASource.FUrl;
+  FResolvedPaintServer := ASource.FResolvedPaintServer;
+  FSpecified := FSpecified - [fpColor, fpContextFill, fpContextStroke] + (ASource.FSpecified * [fpContextFill, fpContextStroke]);
 end;
 
 class function TSvgFill.Default: TSvgFill;
@@ -3170,6 +3261,14 @@ begin
 
   if (spDashOffset in FSpecified) then
     ADest.DashOffset := FDashOffset;
+end;
+
+procedure TSvgStroke.InheritPaint(const ASource: TSvgStroke);
+begin
+  FColor := ASource.FColor;
+  FUrl := ASource.FUrl;
+  FResolvedPaintServer := ASource.FResolvedPaintServer;
+  FSpecified := FSpecified - [spColor, spContextFill, spContextStroke] + (ASource.FSpecified * [spContextFill, spContextStroke]);
 end;
 
 class function TSvgStroke.Default: TSvgStroke;
@@ -3325,6 +3424,7 @@ begin
   FClip := TSvgClipRect.Auto;
   FOpacity := 1.0;
   FClipPathID := '';
+  FClipPathShape := TSvgClipShape.None;
   FMaskID := '';
   FResolvedClipPath := nil;
   FResolvedMask := nil;
@@ -3332,6 +3432,7 @@ begin
   FIsolation := isoAuto;
   FCssClassName := '';
   FColor := TSvgColor.Unset;
+  FStopColor := TSvgColor.Unset;
   FVectorEffect := veNone;
   FColorInterpolationFilters := ciLinearRGB;
   if (FParent <> nil) then
@@ -3347,7 +3448,10 @@ begin
     FFontStyle := FParent.FontStyle;
     FTextAnchor := FParent.TextAnchor;
     FTextAlign := FParent.TextAlign;
-    FTextDecoration := FParent.TextDecoration;
+    // Per SVG 1.1 §10.10 / CSS 2.1 §16.3.1, 'text-decoration' is not an
+    // inherited property; ancestor decorations propagate visually while
+    // retaining the declaring element's paint style.
+    FTextDecoration := cDefaultTextDecorations;
     FLetterSpacing := FParent.LetterSpacing;
     FKerning := FParent.Kerning;
     FFontKerning := FParent.FontKerning;
@@ -3445,6 +3549,11 @@ begin
   Result := (nsRendering in FState);
 end;
 
+function TSvgNode.GetHasClipPath: Boolean;
+begin
+  Result := (FResolvedClipPath <> nil) or (not FClipPathShape.IsNone);
+end;
+
 procedure TSvgNode.BeginRender;
 begin
   Include(FState, nsRendering);
@@ -3521,6 +3630,7 @@ begin
   Result.FClip := FClip;
   Result.FOpacity := FOpacity;
   Result.FClipPathID := FClipPathID;
+  Result.FClipPathShape := FClipPathShape;
   Result.FMaskID := FMaskID;
   Result.FResolvedClipPath := FResolvedClipPath;
   Result.FResolvedMask := FResolvedMask;
@@ -3530,6 +3640,7 @@ begin
   Result.FFilterID := FFilterID;
   Result.FResolvedFilter := FResolvedFilter;
   Result.FColor := FColor;
+  Result.FStopColor := FStopColor;
   Result.FRequiredFeatures := FRequiredFeatures;
   Result.FRequiredExtensions := FRequiredExtensions;
   Result.FSystemLanguage := FSystemLanguage;
@@ -3617,6 +3728,29 @@ begin
   Result := GetColor.ToColor32;
 end;
 
+function TSvgNode.GetStopColor: TSvgColor;
+begin
+  // stop-color is a non-inherited SVG property whose initial value is black.
+  // It only inherits from FParent when explicitly specified as 'inherit'.
+  if (npStopColorInherit in FSpecified) then
+  begin
+    if (FParent <> nil) then
+      Result := FParent.StopColor
+    else
+      Result := TSvgColor.Create(clBlack32);
+  end else
+  if FStopColor.IsSet then
+    Result := FStopColor
+  else
+    Result := TSvgColor.Create(clBlack32);
+end;
+
+procedure TSvgNode.SetStopColor(const Value: TSvgColor);
+begin
+  Exclude(FSpecified, npStopColorInherit);
+  FStopColor := Value;
+end;
+
 function TSvgNode.GetIsDisplayNone: Boolean;
 begin
   if not IsRenderable then
@@ -3636,8 +3770,36 @@ begin
   Result := FloatRect(0, 0, 0, 0);
 end;
 
-function TSvgNode.GetVisualBoundingBox(const AViewport: TFloatRect): TFloatRect;
+function TSvgNode.GetStrokeBoundingBox(const AViewport: TFloatRect): TFloatRect;
+var
+  HalfStroke: Single;
+begin
+  // Per W3C SVG 2 §3.12 / CSS Masking 1 §5.1 ('stroke-box'):
+  // Returns the fill bounding box expanded by half the stroke width in local user coordinates.
+  Result := GetObjectBoundingBox(AViewport);
 
+  // Same stroke expansion critera as we use in GetVisualBoundingBox, minus the miter-limit.
+  // Caveat: Inflating by HalfStroke is exact for rects, circles, ellipses, and round/bevel
+  // joins, but is an approximation for arbitrary <path>/<polygon>/<polyline> elements with
+  // acute mitered corners or angled square caps.
+  // Per the specs, the fully exact stroke-box for general paths requires measuring the
+  // actual stroked geometry in local user space, so this is an approximation. In practice
+  // it shouldn't become a problem.
+
+  if (Result.Right >= Result.Left) and (Result.Bottom >= Result.Top) then
+  begin
+
+    if (FStroke.EndStyle in [esRound, esSquare]) or (Result.Right > Result.Left) or (Result.Bottom > Result.Top) then
+      if ((not FStroke.Color.IsNone) or FStroke.ContextFill or FStroke.ContextStroke) and (FStroke.Width.Value > 0) then
+      begin
+        HalfStroke := GetSizePx(FStroke.Width, AViewport) * 0.5;
+        GR32.InflateRect(Result, HalfStroke, HalfStroke);
+      end;
+
+  end;
+end;
+
+function TSvgNode.GetVisualBoundingBox(const AViewport: TFloatRect): TFloatRect;
 
   function GetMarkerReach(AMarker: TSvgMarkerNode): Single;
   var
@@ -3923,6 +4085,60 @@ begin
       Result := FKerning.ToPixels(ARefSize);
   else
     Result := FKerning.ToPixels;
+  end;
+end;
+
+function TSvgNode.GetEffectiveTextDecorations: TSvgTextDecorations;
+var
+  Node: TSvgNode;
+begin
+  Result := [];
+  Node := Self;
+  while Node <> nil do
+  begin
+    Result := Result + Node.FTextDecoration;
+    Node := Node.FParent;
+  end;
+end;
+
+function TSvgNode.GetTextDecorationStyler(ADecoration: TSvgTextDecoration; ATextRoot: TSvgNode): TSvgNode;
+var
+  Node, RootNode: TSvgNode;
+begin
+  Result := nil;
+  RootNode := nil;
+  Node := Self;
+
+  // Walk up to the root text element (<text> or <textArea>).
+  // The innermost text element that declares ADecoration styles it.
+  while Node <> nil do
+  begin
+    if ADecoration in Node.FTextDecoration then
+      Exit(Node);
+
+    if (Node = ATextRoot) or
+       ((ATextRoot = nil) and
+        (((Node is TSvgTextPositioningNode) and TSvgTextPositioningNode(Node).IsTextRoot) or
+         (Node is TSvgTextAreaNode))) then
+    begin
+      RootNode := Node;
+      Break;
+    end;
+
+    Node := Node.FParent;
+  end;
+
+  // If an ancestor outside the root text element declares ADecoration,
+  // SVG 1.1 §10.10 requires the root text element's paint/style to be used.
+  if RootNode <> nil then
+  begin
+    Node := RootNode.FParent;
+    while Node <> nil do
+    begin
+      if ADecoration in Node.FTextDecoration then
+        Exit(RootNode);
+      Node := Node.FParent;
+    end;
   end;
 end;
 
@@ -4226,6 +4442,8 @@ var
   Val: TValuePUtf8Char;
   WhiteSpaceValue: TSvgWhiteSpace;
   FontKerningValue: TSvgFontKerning;
+  TextDecorationValue: TSvgTextDecorations;
+  ClipShape: TSvgClipShape;
 begin
   case AKeyword of
     attrId:
@@ -4262,20 +4480,36 @@ begin
 
     attrColor:
       begin
-        if ParseColor(AValue, Color, s) then
+        Val := AValue;
+        Val.Trim;
+        Val.TrimEnd;
+        if Val.CompareText('inherit') then
+          SetColor(TSvgColor.Unset)
+        else
+        if ParseColor(Val, Color, s) then
           SetColor(Color);
       end;
 
     attrFill:
       begin
-        if AValue.CompareText('context-fill') then
+        Val := AValue;
+        Val.Trim;
+        Val.TrimEnd;
+        if Val.CompareText('inherit') then
+        begin
+          if (FParent <> nil) then
+            FFill.InheritPaint(FParent.Fill)
+          else
+            FFill.InheritPaint(TSvgFill.Default);
+        end else
+        if Val.CompareText('context-fill') then
           FFill.ContextFill := True
         else
-        if AValue.CompareText('context-stroke') then
+        if Val.CompareText('context-stroke') then
           FFill.ContextStroke := True
         else
         begin
-          if (ParseColor(AValue, Color, s)) then
+          if (ParseColor(Val, Color, s)) then
             FFill.Color := Color;
           if (s <> '') then
             FFill.Url := s;
@@ -4298,14 +4532,24 @@ begin
 
     attrStroke:
       begin
-        if AValue.CompareText('context-fill') then
+        Val := AValue;
+        Val.Trim;
+        Val.TrimEnd;
+        if Val.CompareText('inherit') then
+        begin
+          if (FParent <> nil) then
+            FStroke.InheritPaint(FParent.Stroke)
+          else
+            FStroke.InheritPaint(TSvgStroke.Default);
+        end else
+        if Val.CompareText('context-fill') then
           FStroke.ContextFill := True
         else
-        if AValue.CompareText('context-stroke') then
+        if Val.CompareText('context-stroke') then
           FStroke.ContextStroke := True
         else
         begin
-          if (ParseColor(AValue, Color, s)) then
+          if (ParseColor(Val, Color, s)) then
             FStroke.Color := Color;
           if (s <> '') then
             FStroke.Url := s;
@@ -4397,7 +4641,34 @@ begin
         FClip := TSvgClipRect.Parse(AValue);
 
     attrClipPath:
-      FClipPathID := AValue.ToUtf8;
+      begin
+        Val := AValue;
+        Val.Trim;
+        Val.TrimEnd;
+        if Val.CompareText('none') then
+        begin
+          FClipPathID := '';
+          FClipPathShape := TSvgClipShape.None;
+        end else
+        if Val.CompareText('inherit') then
+        begin
+          if (FParent <> nil) then
+          begin
+            FClipPathID := FParent.ClipPathID;
+            FClipPathShape := FParent.ClipPathShape;
+          end;
+        end else
+        if Val.StartsText('url(', False) then
+        begin
+          FClipPathID := Val.ToUtf8;
+          FClipPathShape := TSvgClipShape.None;
+        end else
+        if TSvgClipShape.TryParse(Val, ClipShape) then
+        begin
+          FClipPathShape := ClipShape;
+          FClipPathID := '';
+        end;
+      end;
 
     attrMask:
       FMaskID := AValue.ToUtf8;
@@ -4450,7 +4721,19 @@ begin
       FTextAnchor := ParseSvgTextAnchor(AValue);
 
     attrTextDecoration:
-      FTextDecoration := ParseSvgTextDecoration(AValue);
+      begin
+        Val := AValue;
+        Val.Trim(sWhiteSpaceSeparators);
+        if Val.CompareText('inherit') then
+        begin
+          if FParent <> nil then
+            FTextDecoration := FParent.TextDecoration
+          else
+            FTextDecoration := cDefaultTextDecorations;
+        end else
+        if TryParseSvgTextDecoration(Val, TextDecorationValue) then
+          FTextDecoration := TextDecorationValue;
+      end;
 
     attrTextAlign:
       begin
@@ -4571,6 +4854,19 @@ begin
         if TryParseSvgColorInterpolation(Val, FColorInterpolationFilters) then
           Include(FSpecified, npColorInterpolationFilters)
       end;
+
+    attrStopColor:
+      begin
+        Val := AValue;
+        Val.Trim;
+        Val.TrimEnd;
+        if Val.CompareText('inherit') then
+        begin
+          FStopColor := TSvgColor.Unset;
+          Include(FSpecified, npStopColorInherit);
+        end else
+          SetStopColor(TSvgColor.Parse(Val));
+      end;
   end;
 end;
 
@@ -4615,6 +4911,21 @@ begin
 end;
 
 function TSvgNode.CanCull: boolean;
+begin
+  Result := True;
+end;
+
+function TSvgNode.HandlesOwnOffscreen: Boolean;
+begin
+  Result := False;
+end;
+
+function TSvgNode.NeedsOffscreenIsolation(ADocumentRoot: TSvgNode): Boolean;
+begin
+  Result := False;
+end;
+
+function TSvgNode.InheritsBlendMode: Boolean;
 begin
   Result := True;
 end;
@@ -4696,20 +5007,33 @@ end;
 
 procedure TSvgNode.ParseStyleAttribute(AStyleStr: TValuePUtf8Char);
 var
+  CleanStyle: UTF8String;
+  StyleVal: TValuePUtf8Char;
   decl, k, v: TValuePUtf8Char;
   Keyword: TSvgAttributeKeyword;
 begin
-  AStyleStr.Trim;
-  while AStyleStr.Len > 0 do
+  if (AStyleStr.Len <= 0) then
+    Exit;
+
+  if StripCssComments(AStyleStr, CleanStyle) then
+    StyleVal := TValuePUtf8Char.FromString(CleanStyle)
+  else
+    StyleVal := AStyleStr;
+
+  StyleVal.Trim;
+  while StyleVal.Len > 0 do
   begin
-    decl := AStyleStr.Split(';', True);
+    decl := StyleVal.Split(';', True);
     decl.Trim;
+    decl.TrimEnd;
     if decl.Len > 0 then
     begin
       k := decl.Split(':', True);
       k.Trim;
+      k.TrimEnd;
       v := decl;
       v.Trim;
+      v.TrimEnd;
       if (k.Len > 0) and (v.Len > 0) then
       begin
         Keyword := KeywordLookup(k);
@@ -4823,6 +5147,40 @@ begin
   FCachedObjectBoundingBox := Result;
 end;
 
+function TSvgCustomGroupNode.GetStrokeBoundingBox(const AViewport: TFloatRect): TFloatRect;
+var
+  i: Integer;
+  Child: TSvgNode;
+  ChildBox: TFloatRect;
+  First: Boolean;
+begin
+  First := True;
+  Result := FloatRect(0, 0, 0, 0);
+
+  for i := 0 to FChildren.Count - 1 do
+  begin
+    Child := FChildren[i];
+
+    if (not Child.IsRenderable) or (Child.IsDisplayNone) then
+      continue;
+
+    ChildBox := Child.GetStrokeBoundingBox(AViewport);
+
+    if (ChildBox.Right <= ChildBox.Left) and (ChildBox.Bottom <= ChildBox.Top) then
+      continue;
+
+    if not IsIdentityMatrix(Child.Transform) then
+      ChildBox := TFloatMatrixHelper(Child.Transform).TransformRect(ChildBox);
+
+    if First then
+      Result := ChildBox
+    else
+      GR32.UnionRect(Result, Result, ChildBox);
+
+    First := False;
+  end;
+end;
+
 function TSvgCustomGroupNode.GetVisualBoundingBox(const AViewport: TFloatRect): TFloatRect;
 var
   i: Integer;
@@ -4919,6 +5277,21 @@ begin
   end;
 end;
 
+function TSvgCustomGroupNode.NeedsOffscreenIsolation(ADocumentRoot: TSvgNode): Boolean;
+begin
+  // Note: For the root document node (ADocumentRoot), the render target is already
+  // the background canvas per W3C SVG 1.1 §15.2.1; isolating ADocumentRoot into
+  // an offscreen buffer causes scale distortion and position shift under zoom/pan
+  // with clamped filters (see TestEnableBackgroundRootZoomPan).
+  Result := (FIsolation = isoIsolate) or
+    ((Self <> ADocumentRoot) and (FEnableBackground = ebNew));
+end;
+
+function TSvgCustomGroupNode.InheritsBlendMode: Boolean;
+begin
+  Result := False;
+end;
+
 
 //------------------------------------------------------------------------------
 //
@@ -4985,6 +5358,24 @@ end;
 function TSvgTextPositioningNode.CanCull: boolean;
 begin
   Result := False; // It's possible but not worth the effort
+end;
+
+function TSvgTextPositioningNode.NeedsOffscreenIsolation(ADocumentRoot: TSvgNode): Boolean;
+begin
+  // TSvgTextPositioningNode inherits from TSvgCustomGroupNode only to store
+  // child text spans (<tspan>, <textPath>), not as a container group.
+  Result := False;
+end;
+
+function TSvgTextPositioningNode.InheritsBlendMode: Boolean;
+begin
+  // Text elements are graphics elements and inherit ancestor mix-blend-mode.
+  Result := True;
+end;
+
+function TSvgTextPositioningNode.IsTextRoot: Boolean;
+begin
+  Result := False;
 end;
 
 function TSvgTextPositioningNode.Clone(AParent: TSvgNode): TSvgNode;
@@ -6717,6 +7108,7 @@ begin
   FHeight := TSvgLength.Create(120.0, suPercent);
   FMaskUnits := guObjectBoundingBox;
   FMaskContentUnits := guUserSpaceOnUse;
+  FMaskType := mtLuminance;
 end;
 
 function TSvgMaskNode.Clone(AParent: TSvgNode): TSvgNode;
@@ -6730,6 +7122,7 @@ begin
   maskRes.FHeight := FHeight;
   maskRes.FMaskUnits := FMaskUnits;
   maskRes.FMaskContentUnits := FMaskContentUnits;
+  maskRes.FMaskType := FMaskType;
   maskRes.FSpecified := FSpecified;
   Result := maskRes;
 end;
@@ -6751,9 +7144,13 @@ begin
   end;
   Result := Result + Format(' (x=%s, y=%s, width=%s, height=%s, maskUnits=%s, maskContentUnits=%s)',
     [SvgLengthToString(FX), SvgLengthToString(FY), SvgLengthToString(FWidth), SvgLengthToString(FHeight), maskUnitsStr, contentUnitsStr]);
+  if (FMaskType = mtAlpha) then
+    Result := Result + ' (mask-type=alpha)';
 end;
 
 procedure TSvgMaskNode.ParseAttribute(AKeyword: TSvgAttributeKeyword; const AValue: TValuePUtf8Char; AFromCss: Boolean);
+var
+  Val: TValuePUtf8Char;
 begin
   case AKeyword of
     attrX:
@@ -6794,6 +7191,17 @@ begin
           FMaskContentUnits := guObjectBoundingBox
         else
           FMaskContentUnits := guUserSpaceOnUse;
+      end;
+
+    attrMaskType:
+      begin
+        Val := AValue;
+        Val.Trim;
+        if Val.CompareText('alpha') then
+          FMaskType := mtAlpha
+        else
+        if Val.CompareText('luminance') then
+          FMaskType := mtLuminance;
       end;
   else
     inherited;
@@ -9204,6 +9612,13 @@ begin
   end;
 end;
 
+function TSvgPathNode.HandlesOwnOffscreen: Boolean;
+begin
+  // RenderPathNode computes exact stroked geometry ROI and objectBoundingBox
+  // before allocating any offscreen surface.
+  Result := True;
+end;
+
 function TSvgPathNode.Clone(AParent: TSvgNode): TSvgNode;
 var
   pathRes: TSvgPathNode;
@@ -11298,6 +11713,18 @@ begin
   Result := 'text';
 end;
 
+function TSvgTextNode.HandlesOwnOffscreen: Boolean;
+begin
+  // RenderTextNode collects exact glyph-outline geometry to compute true
+  // objectBoundingBox and ROI bounds before allocating any offscreen surface.
+  Result := True;
+end;
+
+function TSvgTextNode.IsTextRoot: Boolean;
+begin
+  Result := True;
+end;
+
 
 //------------------------------------------------------------------------------
 //
@@ -11354,6 +11781,11 @@ end;
 function TSvgTextAreaNode.GetElementTag: UTF8String;
 begin
   Result := 'textarea';
+end;
+
+function TSvgTextAreaNode.IsTextRoot: Boolean;
+begin
+  Result := True;
 end;
 
 function TSvgTextAreaNode.DumpNode(Indent: Integer): string;
@@ -11777,7 +12209,7 @@ function ParseSvgXml(AText: TValuePUtf8Char; var AErrorMessage: string): TSvgDoc
 var
   cssStyleSheet: TSvgCssStyleSheet;
 
-  procedure ParseStopStyle(AStyle: TValuePUtf8Char; var AColor: TSvgColor; var AOpacity: Single; var AElementColor: TSvgColor);
+  procedure ParseStopStyle(AParentNode: TSvgNode; AStyle: TValuePUtf8Char; var AColor: TSvgColor; var AOpacity: Single; var AElementColor: TSvgColor);
   var
     n: Single;
     OneProp: TValuePUtf8Char;
@@ -11788,15 +12220,28 @@ var
     while (OneProp.Len > 0) do
     begin
       if OneProp.StartsText('stop-color:', True) then
-        AColor := TSvgColor.Parse(OneProp)
-      else
+      begin
+        OneProp.Trim;
+        OneProp.TrimEnd;
+        if OneProp.CompareText('inherit') then
+          AColor := AParentNode.StopColor
+        else
+          AColor := TSvgColor.Parse(OneProp);
+      end else
       if OneProp.StartsText('stop-opacity:', True) then
       begin
         if (OneProp.TryToPercent(n)) then
           AOpacity := EnsureRange(n, 0.0, 1.0);
       end else
       if OneProp.StartsText('color:', True) then
-        AElementColor := TSvgColor.Parse(OneProp);
+      begin
+        OneProp.Trim;
+        OneProp.TrimEnd;
+        if OneProp.CompareText('inherit') then
+          AElementColor := TSvgColor.Unset
+        else
+          AElementColor := TSvgColor.Parse(OneProp);
+      end;
 
       // Move on to the next property
       OneProp := AStyle.Split(';', True);
@@ -11937,14 +12382,30 @@ var
                         stopOffset := n;
 
                     stopTagStopColor:
-                      Color := TSvgColor.Parse(TValuePUtf8Char(AParser.Value));
+                      begin
+                        Value := TValuePUtf8Char(AParser.Value);
+                        Value.Trim;
+                        Value.TrimEnd;
+                        if Value.CompareText('inherit') then
+                          Color := AParent.StopColor
+                        else
+                          Color := TSvgColor.Parse(Value);
+                      end;
 
                     stopTagStopOpacity:
                       if (TValuePUtf8Char(AParser.Value).TryToPercent(n)) then
                         stopOpacity := EnsureRange(n, 0.0, 1.0);
 
                     stopTagColor:
-                      ElementColor := TSvgColor.Parse(TValuePUtf8Char(AParser.Value));
+                      begin
+                        Value := TValuePUtf8Char(AParser.Value);
+                        Value.Trim;
+                        Value.TrimEnd;
+                        if Value.CompareText('inherit') then
+                          ElementColor := TSvgColor.Unset
+                        else
+                          ElementColor := TSvgColor.Parse(Value);
+                      end;
 
                     stopTagPath:
                       stopPath := TValuePUtf8Char(AParser.Value);
@@ -11969,7 +12430,7 @@ var
 
               // 3. Apply inline style="..." (highest cascade priority)
               if (stopStyleUtf8 <> '') then
-                ParseStopStyle(TValuePUtf8Char.FromString(stopStyleUtf8), Color, stopOpacity, ElementColor);
+                ParseStopStyle(AParent, TValuePUtf8Char.FromString(stopStyleUtf8), Color, stopOpacity, ElementColor);
 
               // Resolve currentColor if <stop> declared its own 'color'
               if Color.IsCurrentColor and ElementColor.IsSet and (not ElementColor.IsCurrentColor) then
@@ -12109,7 +12570,7 @@ var
           begin
             AParser.ConsumeText(Utf8);
             if (Utf8 <> '') and (cssStyleSheet <> nil) then
-              cssStyleSheet.ParseCss(Utf8);
+              cssStyleSheet.AppendCss(Utf8);
             Exit(nil);
           end;
 

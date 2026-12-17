@@ -117,7 +117,7 @@ As you can see, the engines perform differently depending on the icons and their
 
 <sup>(2)</sup>Skia4Delphi and SVGMagic do not draw the playing cards at all, so their times are not comparable.
 
-You can repeat the measure on your icons, at the sizes you need: `BenchmarkConsole <file.svg | folder> -size 16,24,32,48,64,128`.
+You can repeat the measure on your icons, at the sizes you need: `BenchmarkConsole <file.svg | folder> -size 16,24,32,48,64,128`. With `-isolated` every engine is measured in a process of its own, so that it cannot influence the times of the others.
 
 **Sample image of VCL version**
 
@@ -166,6 +166,10 @@ A similar project made by Ethea for Icon Fonts: [https://github.com/EtheaDev/Ico
 Related links: [embarcadero.com](https://www.embarcadero.com) - [learndelphi.org](https://learndelphi.org)
 
 ### RELEASE NOTES
+17 Dec 2026 - version 4.9.2
+- Aligned to Graphics32 of 16 Dec 2026: better SVG support for text (text-decoration, rotated glyphs), CSS (comments, more than one style block), fill and stroke "inherit", clipping of markers
+- BenchmarkConsole demo: new "-isolated" option, that measures every engine in a process of its own, so that an engine cannot influence the times of the others (suggested by Anders Melander)
+
 14 Dec 2026 - version 4.9.1
 - Fixed SVGMagic engine: the icons were drawn on a white background instead of a transparent one (issue #368)
 - Fixed SVGMagic engine: the drawing was shifted by half a pixel to the right and to the bottom, with blurred edges

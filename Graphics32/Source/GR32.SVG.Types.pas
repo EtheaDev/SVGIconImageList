@@ -339,11 +339,12 @@ const
 // TSvgTextDecoration defines the text decoration lines for SVG text elements.
 //------------------------------------------------------------------------------
 type
-  TSvgTextDecorations = set of (
+  TSvgTextDecoration = (
     tdUnderline,
     tdOverline,
     tdLineThrough
   );
+  TSvgTextDecorations = set of TSvgTextDecoration;
 
 const
   cDefaultTextDecorations: TSvgTextDecorations = [];
@@ -414,6 +415,7 @@ function ParseSvgMeshType(const AName: TValuePUtf8Char): TSvgMeshType; overload;
 function ParseSvgMeshType(const AName: UTF8String): TSvgMeshType; overload; {$if not defined(UNIT_TEST)} deprecated;{$ifend}
 function ParseSvgPaintOrder(const AValue: TValuePUtf8Char): TSvgPaintOrder; overload;
 function ParseSvgPaintOrder(const AValue: UTF8String): TSvgPaintOrder; overload; {$if not defined(UNIT_TEST)} deprecated;{$ifend}
+function TryParseSvgTextDecoration(const AValue: TValuePUtf8Char; out ADecorations: TSvgTextDecorations): Boolean;
 function ParseSvgTextDecoration(const AValue: TValuePUtf8Char): TSvgTextDecorations; overload;
 function ParseSvgTextDecoration(const AValue: UTF8String): TSvgTextDecorations; overload; {$if not defined(UNIT_TEST)} deprecated;{$ifend}
 function TryParseSvgColorInterpolation(const AName: TValuePUtf8Char; out AValue: TSvgColorInterpolation): Boolean;
@@ -566,6 +568,153 @@ type
 {$if defined(UNIT_TEST)}
     class function Parse(const AStr: UTF8String): TSvgClipRect; overload; static;
 {$ifend}
+  end;
+
+//------------------------------------------------------------------------------
+//
+//      TSvgClipShape
+//
+//------------------------------------------------------------------------------
+// CSS Masking Module Level 1 §5.1 ('clip-path' property) and
+// CSS Shapes Module Level 1 §2.2 (Basic Shapes):
+//   clip-path = [ <basic-shape> || <geometry-box> ]
+//   circle( <shape-radius>? [ at <position> ]? )
+//   ellipse( [ <shape-radius>{2} ]? [ at <position> ]? )
+//   rect( <top> <right> <bottom> <left> [ round <border-radius> ]? )
+//   inset( <length-percentage>{1,4} [ round <border-radius> ]? )
+//   xywh( <length-percentage>{2} <length-percentage [0,inf]>{2} [ round <border-radius> ]? )
+//   polygon( <fill-rule>? , [ <length-percentage> <length-percentage> ]# )
+//   path( [ <fill-rule>, ]? <string> )
+//   <geometry-box> (standalone)
+//------------------------------------------------------------------------------
+type
+  TSvgClipGeometryBox = (
+    cgbDefault,
+    cgbFillBox,
+    cgbStrokeBox,
+    cgbViewBox,
+    cgbMarginBox,
+    cgbBorderBox,
+    cgbPaddingBox,
+    cgbContentBox
+  );
+
+  TSvgClipShapeKind = (
+    cskNone,
+    cskCircle,
+    cskEllipse,
+    cskRect,
+    cskInset,
+    cskXywh,
+    cskGeometryBox,
+    cskPolygon,
+    cskPath
+  );
+
+  TSvgClipFillRule = (
+    cfrNonZero, // nonzero (default) -> pfWinding
+    cfrEvenOdd  // evenodd -> pfAlternate
+  );
+
+  TSvgClipRadiusKind = (
+    crkClosestSide,
+    crkFarthestSide,
+    crkLength
+  );
+
+  TSvgClipRadius = record
+    Kind: TSvgClipRadiusKind;
+    Value: TSvgLength;
+  end;
+
+  TSvgClipPositionEdge = (
+    cpeStart, // Offset inward from Left (X) or Top (Y)
+    cpeEnd    // Offset inward from Right (X) or Bottom (Y)
+  );
+
+  TSvgClipPositionCoord = record
+    Edge: TSvgClipPositionEdge;
+    Offset: TSvgLength;
+  end;
+
+  // Corner order per CSS Backgrounds and Borders Level 3 §4.5
+  TSvgClipCorner = (
+    ccTopLeft,
+    ccTopRight,
+    ccBottomRight,
+    ccBottomLeft
+  );
+
+  TSvgClipCornerRadii = array[TSvgClipCorner] of TSvgLength;
+
+  TSvgClipBorderRadius = record
+    RadiusX: TSvgClipCornerRadii;
+    RadiusY: TSvgClipCornerRadii;
+    HasRadius: Boolean;
+  end;
+
+  TSvgClipPolygonPoint = record
+    X: TSvgLength;
+    Y: TSvgLength;
+  end;
+
+  TSvgClipPolygonPoints = TArray<TSvgClipPolygonPoint>;
+
+
+  TSvgClipShape = record
+  private type
+    TSvgClipCircle = record
+      Radius: TSvgClipRadius;
+      CenterX: TSvgClipPositionCoord;
+      CenterY: TSvgClipPositionCoord;
+    end;
+
+    TSvgClipEllipse = record
+      RadiusX: TSvgClipRadius;
+      RadiusY: TSvgClipRadius;
+      CenterX: TSvgClipPositionCoord;
+      CenterY: TSvgClipPositionCoord;
+    end;
+
+    TSvgClipRectShape = record
+      Top: TSvgLength;    // auto -> 0 (from top edge)
+      Right: TSvgLength;  // auto -> 100% (from left edge)
+      Bottom: TSvgLength; // auto -> 100% (from top edge)
+      Left: TSvgLength;   // auto -> 0 (from left edge)
+      BorderRadius: TSvgClipBorderRadius;
+    end;
+
+    TSvgClipXywhShape = record
+      X: TSvgLength;
+      Y: TSvgLength;
+      Width: TSvgLength;
+      Height: TSvgLength;
+      BorderRadius: TSvgClipBorderRadius;
+    end;
+  public
+    function IsNone: Boolean; inline;
+    class function None: TSvgClipShape; static;
+    class function TryParse(const AStr: TValuePUtf8Char; out AShape: TSvgClipShape): Boolean; overload; static;
+{$if defined(UNIT_TEST)}
+    class function TryParse(const AStr: UTF8String; out AShape: TSvgClipShape): Boolean; overload; static;
+{$ifend}
+  public
+    Kind: TSvgClipShapeKind;
+    GeometryBox: TSvgClipGeometryBox;
+
+    // Managed fields reside outside (before)
+    // the variant part below.
+    PolygonPoints: TSvgClipPolygonPoints;
+    PathData: UTF8String;
+
+    case TSvgClipShapeKind of
+      cskNone, cskGeometryBox: ();
+      cskCircle: (Circle: TSvgClipCircle);
+      cskEllipse: (Ellipse: TSvgClipEllipse);
+      cskRect: (Rect: TSvgClipRectShape);
+      cskInset: (Inset: TSvgClipRectShape);
+      cskXywh: (Xywh: TSvgClipXywhShape);
+      cskPolygon, cskPath: (FillRule: TSvgClipFillRule);
   end;
 
 //------------------------------------------------------------------------------
@@ -1195,6 +1344,63 @@ end;
 //      TSvgTextDecorations
 //
 //------------------------------------------------------------------------------
+function TryParseSvgTextDecoration(const AValue: TValuePUtf8Char; out ADecorations: TSvgTextDecorations): Boolean;
+var
+  Parser, Token: TValuePUtf8Char;
+  Decorations: TSvgTextDecorations;
+  TokenCount: Integer;
+begin
+  Result := False;
+  ADecorations := cDefaultTextDecorations;
+
+  Parser := AValue;
+  Parser.Trim(sWhiteSpaceSeparators);
+  if Parser.Len = 0 then
+    Exit;
+
+  if Parser.CompareText('none') then
+  begin
+    ADecorations := [];
+    Exit(True);
+  end;
+
+  Decorations := [];
+  TokenCount := 0;
+  while Parser.Len > 0 do
+  begin
+    Token := Parser.Split(sWhiteSpaceSeparators, True);
+    Token.Trim(sWhiteSpaceSeparators);
+    if Token.Len = 0 then
+    begin
+      Parser.Trim(sWhiteSpaceSeparators);
+      Continue;
+    end;
+
+    Inc(TokenCount);
+    if Token.CompareText('underline') then
+      Include(Decorations, tdUnderline)
+    else
+    if Token.CompareText('overline') then
+      Include(Decorations, tdOverline)
+    else
+    if Token.CompareText('line-through') then
+      Include(Decorations, tdLineThrough)
+    else
+    if Token.CompareText('blink') then
+      // Valid SVG 1.1 / CSS 2.1 keyword; no line decoration to render
+    else
+      Exit(False);
+
+    Parser.Trim(sWhiteSpaceSeparators);
+  end;
+
+  if TokenCount > 0 then
+  begin
+    ADecorations := Decorations;
+    Result := True;
+  end;
+end;
+
 function ParseSvgTextDecoration(const AValue: UTF8String): TSvgTextDecorations;
 var
   Val: TValuePUtf8Char;
@@ -1205,40 +1411,9 @@ begin
 end;
 
 function ParseSvgTextDecoration(const AValue: TValuePUtf8Char): TSvgTextDecorations;
-var
-  Parser, Token: TValuePUtf8Char;
 begin
-  Result := cDefaultTextDecorations;
-
-  Parser := AValue;
-  Parser.Trim(sListSeparators);
-  if Parser.Len = 0 then
-    Exit;
-
-  if Parser.CompareText('none') then
-    Exit;
-
-  while Parser.Len > 0 do
-  begin
-    Token := Parser.Split(sListSeparators, True);
-    Token.Trim(sListSeparators);
-    if Token.Len = 0 then
-    begin
-      Parser.Trim(sListSeparators);
-      Continue;
-    end;
-
-    if Token.CompareText('underline') then
-      Include(Result, tdUnderline)
-    else
-    if Token.CompareText('overline') then
-      Include(Result, tdOverline)
-    else
-    if Token.CompareText('line-through') then
-      Include(Result, tdLineThrough);
-
-    Parser.Trim(sListSeparators);
-  end;
+  if not TryParseSvgTextDecoration(AValue, Result) then
+    Result := cDefaultTextDecorations;
 end;
 
 function SvgTextDecorationToString(ADecorations: TSvgTextDecorations): string;
@@ -2555,6 +2730,983 @@ end;
 
 //------------------------------------------------------------------------------
 //
+//      TSvgClipShape
+//
+//------------------------------------------------------------------------------
+function TSvgClipShape.IsNone: Boolean;
+begin
+  Result := (Kind = cskNone);
+end;
+
+class function TSvgClipShape.None: TSvgClipShape;
+begin
+  Result := Default(TSvgClipShape);
+  Result.Kind := cskNone;
+  Result.GeometryBox := cgbDefault;
+end;
+
+class function TSvgClipShape.TryParse(const AStr: TValuePUtf8Char; out AShape: TSvgClipShape): Boolean;
+type
+  TPosTokenKind = (pkInvalid, pkLength, pkCenter, pkLeft, pkRight, pkTop, pkBottom);
+
+  function TryParseGeometryBox(const AToken: TValuePUtf8Char; out ABox: TSvgClipGeometryBox): Boolean;
+  begin
+    ABox := cgbDefault;
+    case AToken.Len of
+      8:
+        if AToken.CompareText('fill-box') then
+          ABox := cgbFillBox
+        else
+        if AToken.CompareText('view-box') then
+          ABox := cgbViewBox;
+
+      10:
+        if AToken.CompareText('stroke-box') then
+          ABox := cgbStrokeBox
+        else
+        if AToken.CompareText('margin-box') then
+          ABox := cgbMarginBox
+        else
+        if AToken.CompareText('border-box') then
+          ABox := cgbBorderBox;
+
+      11:
+        if AToken.CompareText('padding-box') then
+          ABox := cgbPaddingBox
+        else
+        if AToken.CompareText('content-box') then
+          ABox := cgbContentBox;
+    end;
+    Result := (ABox <> cgbDefault);
+  end;
+
+  function TryParseLengthToken(const AToken: TValuePUtf8Char; out ALength: TSvgLength): Boolean;
+  var
+    Temp: TValuePUtf8Char;
+  begin
+    Temp := AToken;
+    Temp.Trim;
+    Temp.TrimEnd;
+    if (Temp.Len = 0) then
+      Exit(False);
+
+    ALength := TSvgLength.ParseAndSkip(Temp);
+    // Reject 'auto' and any unconsumed trailing characters
+    Result := (Temp.Len = 0) and (not ALength.IsAuto);
+  end;
+
+  function ClassifyPosToken(const AToken: TValuePUtf8Char; out ALength: TSvgLength): TPosTokenKind;
+  begin
+    Result := pkInvalid;
+    case AToken.Len of
+      3:
+        if AToken.CompareText('top') then
+          Result := pkTop;
+
+      4:
+        if AToken.CompareText('left') then
+          Result := pkLeft;
+
+      5:
+        if AToken.CompareText('right') then
+          Result := pkRight;
+
+      6:
+        if AToken.CompareText('center') then
+          Result := pkCenter
+        else
+        if AToken.CompareText('bottom') then
+          Result := pkBottom;
+    end;
+
+    if (Result = pkInvalid) and TryParseLengthToken(AToken, ALength) then
+      Result := pkLength
+    else
+      ALength := TSvgLength.Create(0, suPx);
+  end;
+
+  function CoordFromKeyword(AKind: TPosTokenKind): TSvgClipPositionCoord;
+  begin
+    case AKind of
+      pkLeft, pkTop:
+        begin
+          Result.Edge := cpeStart;
+          Result.Offset := TSvgLength.Create(0, suPercent);
+        end;
+
+      pkRight, pkBottom:
+        begin
+          Result.Edge := cpeEnd;
+          Result.Offset := TSvgLength.Create(0, suPercent);
+        end;
+    else // pkCenter
+      Result.Edge := cpeStart;
+      Result.Offset := TSvgLength.Create(50, suPercent);
+    end;
+  end;
+
+  function CoordFromEdgeOffset(AKind: TPosTokenKind; const AOffset: TSvgLength): TSvgClipPositionCoord;
+  begin
+    if AKind in [pkRight, pkBottom] then
+      Result.Edge := cpeEnd
+    else
+      Result.Edge := cpeStart;
+    Result.Offset := AOffset;
+  end;
+
+  function TryParsePosition(const ATokens: array of TValuePUtf8Char; AStartIdx, ACount: integer;
+    out ACenterX, ACenterY: TSvgClipPositionCoord): Boolean;
+  var
+    Kinds: array[0..3] of TPosTokenKind;
+    Lengths: array[0..3] of TSvgLength;
+    TmpKind: TPosTokenKind;
+    i: integer;
+  begin
+    Result := False;
+    if (ACount < 1) or (ACount > 4) then
+      Exit;
+
+    for i := 0 to ACount - 1 do
+    begin
+      Kinds[i] := ClassifyPosToken(ATokens[AStartIdx + i], Lengths[i]);
+      if (Kinds[i] = pkInvalid) then
+        Exit;
+    end;
+
+    // Default to center (50% 50%)
+    ACenterX := CoordFromKeyword(pkCenter);
+    ACenterY := CoordFromKeyword(pkCenter);
+
+    case ACount of
+      1:
+        begin
+          case Kinds[0] of
+            pkLeft, pkRight, pkCenter:
+              ACenterX := CoordFromKeyword(Kinds[0]);
+
+            pkTop, pkBottom:
+              ACenterY := CoordFromKeyword(Kinds[0]);
+
+            pkLength:
+              begin
+                ACenterX.Edge := cpeStart;
+                ACenterX.Offset := Lengths[0];
+              end;
+          else
+            Exit;
+          end;
+          Result := True;
+        end;
+
+      2:
+        begin
+          if (Kinds[0] <> pkLength) and (Kinds[1] <> pkLength) then
+          begin
+            // Two keywords may appear in either order (e.g. 'top left' or 'left top')
+            if (Kinds[0] in [pkTop, pkBottom]) or (Kinds[1] in [pkLeft, pkRight]) then
+            begin
+              TmpKind := Kinds[0];
+              Kinds[0] := Kinds[1];
+              Kinds[1] := TmpKind;
+            end;
+            if (not (Kinds[0] in [pkLeft, pkCenter, pkRight])) or
+               (not (Kinds[1] in [pkTop, pkCenter, pkBottom])) then
+              Exit;
+            ACenterX := CoordFromKeyword(Kinds[0]);
+            ACenterY := CoordFromKeyword(Kinds[1]);
+            Result := True;
+          end else
+          begin
+            // When at least one value is a length/percentage, horizontal must be first and vertical second
+            if (not (Kinds[0] in [pkLeft, pkCenter, pkRight, pkLength])) or
+               (not (Kinds[1] in [pkTop, pkCenter, pkBottom, pkLength])) then
+              Exit;
+
+            if (Kinds[0] = pkLength) then
+            begin
+              ACenterX.Edge := cpeStart;
+              ACenterX.Offset := Lengths[0];
+            end else
+              ACenterX := CoordFromKeyword(Kinds[0]);
+
+            if (Kinds[1] = pkLength) then
+            begin
+              ACenterY.Edge := cpeStart;
+              ACenterY.Offset := Lengths[1];
+            end else
+              ACenterY := CoordFromKeyword(Kinds[1]);
+
+            Result := True;
+          end;
+        end;
+
+      3:
+        begin
+          // 3-value syntax: (<edge> <offset> <keyword>) or (<keyword> <edge> <offset>)
+          if (Kinds[1] = pkLength) then
+          begin
+            if (Kinds[0] in [pkLeft, pkRight]) and (Kinds[2] in [pkTop, pkBottom, pkCenter]) then
+            begin
+              ACenterX := CoordFromEdgeOffset(Kinds[0], Lengths[1]);
+              ACenterY := CoordFromKeyword(Kinds[2]);
+              Result := True;
+            end else
+            if (Kinds[0] in [pkTop, pkBottom]) and (Kinds[2] in [pkLeft, pkRight, pkCenter]) then
+            begin
+              ACenterY := CoordFromEdgeOffset(Kinds[0], Lengths[1]);
+              ACenterX := CoordFromKeyword(Kinds[2]);
+              Result := True;
+            end;
+          end else
+          if (Kinds[2] = pkLength) then
+          begin
+            if (Kinds[1] in [pkLeft, pkRight]) and (Kinds[0] in [pkTop, pkBottom, pkCenter]) then
+            begin
+              ACenterX := CoordFromEdgeOffset(Kinds[1], Lengths[2]);
+              ACenterY := CoordFromKeyword(Kinds[0]);
+              Result := True;
+            end else
+            if (Kinds[1] in [pkTop, pkBottom]) and (Kinds[0] in [pkLeft, pkRight, pkCenter]) then
+            begin
+              ACenterY := CoordFromEdgeOffset(Kinds[1], Lengths[2]);
+              ACenterX := CoordFromKeyword(Kinds[0]);
+              Result := True;
+            end;
+          end;
+        end;
+
+      4:
+        begin
+          // 4-value syntax: (<edge1> <offset1> <edge2> <offset2>)
+          if (Kinds[1] <> pkLength) or (Kinds[3] <> pkLength) then
+            Exit;
+
+          if (Kinds[0] in [pkLeft, pkRight]) and (Kinds[2] in [pkTop, pkBottom]) then
+          begin
+            ACenterX := CoordFromEdgeOffset(Kinds[0], Lengths[1]);
+            ACenterY := CoordFromEdgeOffset(Kinds[2], Lengths[3]);
+            Result := True;
+          end else
+          if (Kinds[0] in [pkTop, pkBottom]) and (Kinds[2] in [pkLeft, pkRight]) then
+          begin
+            ACenterY := CoordFromEdgeOffset(Kinds[0], Lengths[1]);
+            ACenterX := CoordFromEdgeOffset(Kinds[2], Lengths[3]);
+            Result := True;
+          end;
+        end;
+    end;
+  end;
+
+  function TryParseShapeRadius(const AToken: TValuePUtf8Char; out ARadius: TSvgClipRadius): Boolean;
+  var
+    RadiusLen: TSvgLength;
+  begin
+    Result := False;
+    ARadius.Kind := crkClosestSide;
+    ARadius.Value := TSvgLength.Create(0, suPx);
+
+    // <shape-radius> = closest-side | farthest-side | <length-percentage [0,inf]>
+    if AToken.CompareText('closest-side') then
+    begin
+      ARadius.Kind := crkClosestSide;
+      Result := True;
+    end else
+    if AToken.CompareText('farthest-side') then
+    begin
+      ARadius.Kind := crkFarthestSide;
+      Result := True;
+    end else
+    if TryParseLengthToken(AToken, RadiusLen) and (RadiusLen.Value >= 0) then
+    begin
+      ARadius.Kind := crkLength;
+      ARadius.Value := RadiusLen;
+      Result := True;
+    end;
+  end;
+
+  function TryParseRectEdge(const AToken: TValuePUtf8Char; out ALength: TSvgLength): Boolean;
+  begin
+    if AToken.CompareText('auto') then
+    begin
+      ALength := TSvgLength.Create(suAuto);
+      Result := True;
+    end else
+      Result := TryParseLengthToken(AToken, ALength);
+  end;
+
+  function TryParseBorderRadius(const ATokens: array of TValuePUtf8Char; AStartIdx, ACount: integer;
+    out ABorderRadius: TSvgClipBorderRadius): Boolean;
+  var
+    RxVals, RyVals: array[0..3] of TSvgLength;
+    RxCount, RyCount: integer;
+    SeenSlash: Boolean;
+    i: integer;
+    Tok, BeforeSlash, AfterSlash: TValuePUtf8Char;
+    SlashPtr: PUtf8Char;
+    LenVal: TSvgLength;
+
+    function AppendRadius(const APart: TValuePUtf8Char; AIsVertical: Boolean): Boolean;
+    begin
+      Result := False;
+      if (not TryParseLengthToken(APart, LenVal)) or (LenVal.Value < 0) then
+        Exit;
+
+      if AIsVertical then
+      begin
+        if (RyCount >= 4) then
+          Exit;
+        RyVals[RyCount] := LenVal;
+        Inc(RyCount);
+      end else
+      begin
+        if (RxCount >= 4) then
+          Exit;
+        RxVals[RxCount] := LenVal;
+        Inc(RxCount);
+      end;
+      Result := True;
+    end;
+
+    procedure ExpandFour(const AVals: array of TSvgLength; AValCount: integer;
+      out ADest: TSvgClipCornerRadii);
+    begin
+      case AValCount of
+        1:
+          begin
+            ADest[ccTopLeft] :=     AVals[0];
+            ADest[ccTopRight] :=    AVals[0];
+            ADest[ccBottomRight] := AVals[0];
+            ADest[ccBottomLeft] :=  AVals[0];
+          end;
+
+        2:
+          begin
+            ADest[ccTopLeft] :=     AVals[0];
+            ADest[ccTopRight] :=    AVals[1];
+            ADest[ccBottomRight] := AVals[0];
+            ADest[ccBottomLeft] :=  AVals[1];
+          end;
+
+        3:
+          begin
+            ADest[ccTopLeft] :=     AVals[0];
+            ADest[ccTopRight] :=    AVals[1];
+            ADest[ccBottomRight] := AVals[2];
+            ADest[ccBottomLeft] :=  AVals[1];
+          end;
+
+        4:
+          begin
+            ADest[ccTopLeft] :=     AVals[0];
+            ADest[ccTopRight] :=    AVals[1];
+            ADest[ccBottomRight] := AVals[2];
+            ADest[ccBottomLeft] :=  AVals[3];
+          end;
+      end;
+    end;
+
+  begin
+    ABorderRadius := Default(TSvgClipBorderRadius);
+    Result := False;
+    if (ACount < 1) then
+      Exit;
+
+    RxCount := 0;
+    RyCount := 0;
+    SeenSlash := False;
+
+    for i := 0 to ACount - 1 do
+    begin
+      Tok := ATokens[AStartIdx + i];
+      SlashPtr := Tok.Pos('/');
+      if (SlashPtr <> nil) then
+      begin
+
+        if SeenSlash then
+          Exit; // Multiple '/' separators
+
+        BeforeSlash.Text := Tok.Text;
+        BeforeSlash.Len := SlashPtr - Tok.Text;
+        if (BeforeSlash.Len > 0) then
+          if not AppendRadius(BeforeSlash, False) then
+            Exit;
+
+        SeenSlash := True;
+
+        AfterSlash.Text := SlashPtr + 1;
+        AfterSlash.Len := Tok.Len - (SlashPtr - Tok.Text) - 1;
+        if (AfterSlash.Len > 0) then
+        begin
+          if (AfterSlash.Pos('/') <> nil) then
+            Exit; // Multiple '/' in same token
+          if not AppendRadius(AfterSlash, True) then
+            Exit;
+        end;
+
+      end else
+      begin
+        if not AppendRadius(Tok, SeenSlash) then
+          Exit;
+      end;
+    end;
+
+    if (RxCount < 1) then
+      Exit;
+    if SeenSlash and (RyCount < 1) then
+      Exit;
+
+    ExpandFour(RxVals, RxCount, ABorderRadius.RadiusX);
+    if SeenSlash then
+      ExpandFour(RyVals, RyCount, ABorderRadius.RadiusY)
+    else
+      ABorderRadius.RadiusY := ABorderRadius.RadiusX;
+
+    ABorderRadius.HasRadius := True;
+    Result := True;
+  end;
+
+  function TryParsePolygon(AInner: TValuePUtf8Char; out AFillRule: TSvgClipFillRule;
+    out APoints: TSvgClipPolygonPoints): Boolean;
+  var
+    Rem, Seg, TokX, TokY: TValuePUtf8Char;
+    CommaPtr: PUtf8Char;
+    IsFirst, HasMore: Boolean;
+    Count: integer;
+    Pt: TSvgClipPolygonPoint;
+  begin
+    AFillRule := cfrNonZero;
+    APoints := nil;
+    Result := False;
+
+    Rem := AInner;
+    Rem.Trim;
+    Rem.TrimEnd;
+    if (Rem.Len = 0) then
+      Exit;
+
+    Count := 0;
+    IsFirst := True;
+    HasMore := True;
+
+    while HasMore do
+    begin
+      CommaPtr := Rem.Pos(',');
+      if (CommaPtr <> nil) then
+      begin
+        Seg.Text := Rem.Text;
+        Seg.Len := CommaPtr - Rem.Text;
+        Rem.Skip((CommaPtr - Rem.Text) + 1);
+      end else
+      begin
+        Seg := Rem;
+        HasMore := False;
+      end;
+
+      Seg.Trim;
+      Seg.TrimEnd;
+      if (Seg.Len = 0) then
+        Exit; // Leading, trailing, or consecutive comma
+
+      if IsFirst then
+      begin
+        IsFirst := False;
+        if Seg.CompareText('nonzero') then
+        begin
+          if not HasMore then
+            Exit; // Missing vertices after fill-rule
+          AFillRule := cfrNonZero;
+          continue;
+        end else
+        if Seg.CompareText('evenodd') then
+        begin
+          if not HasMore then
+            Exit; // Missing vertices after fill-rule
+          AFillRule := cfrEvenOdd;
+          continue;
+        end;
+      end;
+
+      TokX := Seg.Split(sWhiteSpaceSeparators, True);
+      Seg.Trim;
+      if (Seg.Len = 0) then
+        Exit; // Missing Y coordinate
+
+      TokY := Seg.Split(sWhiteSpaceSeparators, True);
+      Seg.Trim;
+      if (Seg.Len > 0) then
+        Exit; // Extra token in coordinate pair
+
+      if not TryParseLengthToken(TokX, Pt.X) then
+        Exit;
+      if not TryParseLengthToken(TokY, Pt.Y) then
+        Exit;
+
+      if (Count >= Length(APoints)) then
+        SetLength(APoints, Max(8, Length(APoints) * 2));
+      APoints[Count] := Pt;
+      Inc(Count);
+    end;
+
+    if (Count < 1) then
+      Exit;
+
+    SetLength(APoints, Count);
+    Result := True;
+  end;
+
+  function FindClosingParen(const AText: TValuePUtf8Char): PUtf8Char;
+  var
+    p, EndPtr: PUtf8Char;
+    QuoteChar: Utf8Char;
+  begin
+    Result := nil;
+    p := AText.Text;
+    EndPtr := AText.Text + AText.Len;
+    QuoteChar := #0;
+
+    while (p < EndPtr) do
+    begin
+      if (QuoteChar = #0) then
+      begin
+        if (p^ = '''') or (p^ = '"') then
+          QuoteChar := p^
+        else
+        if (p^ = ')') then
+          Exit(p);
+      end else
+      begin
+        if (p^ = '\') then
+          Inc(p) // Skip escaped character inside string
+        else
+        if (p^ = QuoteChar) then
+          QuoteChar := #0;
+      end;
+      Inc(p);
+    end;
+  end;
+
+  function TryParsePath(AInner: TValuePUtf8Char; out AFillRule: TSvgClipFillRule;
+    out APathData: UTF8String): Boolean;
+  var
+    Rem, RuleTok: TValuePUtf8Char;
+    CommaPtr: PUtf8Char;
+    QuoteChar: Utf8Char;
+    i: integer;
+  begin
+    AFillRule := cfrNonZero;
+    APathData := '';
+    Result := False;
+
+    Rem := AInner;
+    Rem.Trim;
+    Rem.TrimEnd;
+    if (Rem.Len = 0) then
+      Exit;
+
+    // Optional <fill-rule>, before quoted <string>
+    if (Rem.Text^ <> '''') and (Rem.Text^ <> '"') then
+    begin
+      CommaPtr := Rem.Pos(',');
+      if (CommaPtr = nil) then
+        Exit;
+
+      RuleTok.Text := Rem.Text;
+      RuleTok.Len := CommaPtr - Rem.Text;
+      RuleTok.Trim;
+      RuleTok.TrimEnd;
+
+      if RuleTok.CompareText('nonzero') then
+        AFillRule := cfrNonZero
+      else
+      if RuleTok.CompareText('evenodd') then
+        AFillRule := cfrEvenOdd
+      else
+        Exit;
+
+      Rem.Skip((CommaPtr - Rem.Text) + 1);
+      Rem.Trim;
+      if (Rem.Len = 0) or ((Rem.Text^ <> '''') and (Rem.Text^ <> '"')) then
+        Exit;
+    end;
+
+    QuoteChar := Rem.Text^;
+    if (Rem.Len < 2) or (Rem.Text[Rem.Len - 1] <> QuoteChar) then
+      Exit;
+
+    // Ensure no unescaped closing quote appears before the final character
+    i := 1;
+    while (i < Rem.Len - 1) do
+    begin
+      if (Rem.Text[i] = '\') and (i + 1 < Rem.Len - 1) then
+        Inc(i)
+      else
+      if (Rem.Text[i] = QuoteChar) then
+        Exit;
+      Inc(i);
+    end;
+
+    SetString(APathData, Rem.Text + 1, Rem.Len - 2);
+    Result := True;
+  end;
+
+  function TryMatchShapePrefix(var AText: TValuePUtf8Char; out AKind: TSvgClipShapeKind): Boolean;
+  begin
+    AKind := cskNone;
+    if AText.StartsText('circle(', True) then
+      AKind := cskCircle
+    else
+    if AText.StartsText('ellipse(', True) then
+      AKind := cskEllipse
+    else
+    if AText.StartsText('rect(', True) then
+      AKind := cskRect
+    else
+    if AText.StartsText('inset(', True) then
+      AKind := cskInset
+    else
+    if AText.StartsText('xywh(', True) then
+      AKind := cskXywh
+    else
+    if AText.StartsText('polygon(', True) then
+      AKind := cskPolygon
+    else
+    if AText.StartsText('path(', True) then
+      AKind := cskPath;
+    Result := (AKind <> cskNone);
+  end;
+
+var
+  s, Token, Inner: TValuePUtf8Char;
+  ClosePtr: PUtf8Char;
+  ShapeKind: TSvgClipShapeKind;
+  GeomBox: TSvgClipGeometryBox;
+  HasGeomBox: Boolean;
+  Tokens: array[0..13] of TValuePUtf8Char; // Up to 4 edges/insets/xywh + 'round' + 4 rx + '/' + 4 ry = 14 tokens
+  TokenCount, Idx, InsetCount: integer;
+  Radius, RadiusX, RadiusY: TSvgClipRadius;
+  CenterX, CenterY: TSvgClipPositionCoord;
+  RectShape: TSvgClipRectShape;
+  XywhShape: TSvgClipXywhShape;
+  InsetVals: array[0..3] of TSvgLength;
+  PolyFillRule: TSvgClipFillRule;
+  PolyPoints: TSvgClipPolygonPoints;
+  PathStr: UTF8String;
+begin
+  AShape := TSvgClipShape.None;
+  Result := False;
+
+  s := AStr;
+  s.Trim;
+  s.TrimEnd;
+  if (s.Len = 0) then
+    Exit;
+
+  GeomBox := cgbDefault;
+  HasGeomBox := False;
+
+  // Optional leading <geometry-box> before <basic-shape>(...), or standalone <geometry-box>
+  if not TryMatchShapePrefix(s, ShapeKind) then
+  begin
+    Token := s.Split(sWhiteSpaceSeparators, True);
+    if not TryParseGeometryBox(Token, GeomBox) then
+      Exit;
+    HasGeomBox := True;
+    s.Trim;
+    if (s.Len = 0) then
+    begin
+      AShape.Kind := cskGeometryBox;
+      AShape.GeometryBox := GeomBox;
+      Exit(True);
+    end;
+    if not TryMatchShapePrefix(s, ShapeKind) then
+      Exit;
+  end;
+
+  // Find closing ')' of <basic-shape>(...) (respecting quoted strings for path(...))
+  ClosePtr := FindClosingParen(s);
+  if (ClosePtr = nil) then
+    Exit;
+
+  Inner.Text := s.Text;
+  Inner.Len := ClosePtr - s.Text;
+
+  // Advance past ')' and parse optional trailing <geometry-box>
+  s.Skip((ClosePtr - s.Text) + 1);
+  s.Trim;
+  s.TrimEnd;
+  if (s.Len > 0) then
+  begin
+    if HasGeomBox then
+      Exit; // Duplicate <geometry-box>
+    if not TryParseGeometryBox(s, GeomBox) then
+      Exit;
+  end;
+
+  // Handle polygon(...) directly since it is comma-separated with arbitrary vertex count
+  if (ShapeKind = cskPolygon) then
+  begin
+    if not TryParsePolygon(Inner, PolyFillRule, PolyPoints) then
+      Exit;
+
+    AShape.Kind := cskPolygon;
+    AShape.GeometryBox := GeomBox;
+    AShape.FillRule := PolyFillRule;
+    AShape.PolygonPoints := PolyPoints;
+    Exit(True);
+  end;
+
+  // Handle path(...) directly since it contains a quoted SVG path data string
+  if (ShapeKind = cskPath) then
+  begin
+    if not TryParsePath(Inner, PolyFillRule, PathStr) then
+      Exit;
+
+    AShape.Kind := cskPath;
+    AShape.GeometryBox := GeomBox;
+    AShape.FillRule := PolyFillRule;
+    AShape.PathData := PathStr;
+    Exit(True);
+  end;
+
+  // Initialize common defaults per CSS Shapes 1 §2.2:
+  //   circle( closest-side at 50% 50% )
+  //   ellipse( closest-side closest-side at 50% 50% )
+  Radius.Kind := crkClosestSide;
+  Radius.Value := TSvgLength.Create(0, suPx);
+  RadiusX := Radius;
+  RadiusY := Radius;
+  CenterX.Edge := cpeStart;
+  CenterX.Offset := TSvgLength.Create(50, suPercent);
+  CenterY.Edge := cpeStart;
+  CenterY.Offset := TSvgLength.Create(50, suPercent);
+  RectShape := Default(TSvgClipRectShape);
+  XywhShape := Default(TSvgClipXywhShape);
+
+  // Tokenize inner arguments of <basic-shape>(...)
+  Inner.Trim;
+  Inner.TrimEnd;
+  TokenCount := 0;
+  while (Inner.Len > 0) do
+  begin
+    if (TokenCount > High(Tokens)) then
+      Exit; // Too many tokens
+    Token := Inner.Split(sWhiteSpaceSeparators, True);
+    if (Token.Len > 0) then
+    begin
+      Tokens[TokenCount] := Token;
+      Inc(TokenCount);
+    end;
+    Inner.Trim;
+  end;
+
+  Idx := 0;
+  case ShapeKind of
+    cskCircle:
+      begin
+        if (Idx < TokenCount) and (not Tokens[Idx].CompareText('at')) then
+        begin
+          if not TryParseShapeRadius(Tokens[Idx], Radius) then
+            Exit; // Invalid radius (e.g., negative length or unknown keyword)
+          Inc(Idx);
+        end;
+
+        if (Idx < TokenCount) then
+        begin
+          if not Tokens[Idx].CompareText('at') then
+            Exit;
+          Inc(Idx);
+
+          if not TryParsePosition(Tokens, Idx, TokenCount - Idx, CenterX, CenterY) then
+            Exit;
+        end;
+      end;
+
+    cskEllipse:
+      begin
+        // Per CSS Shapes 1 §2.2: ellipse( [ <shape-radius>{2} ]? [ at <position> ]? )
+        // Either 0 radii (both default to closest-side) or 2 radii (rx ry) must be supplied.
+        if (Idx < TokenCount) and (not Tokens[Idx].CompareText('at')) then
+        begin
+          if (Idx + 1 >= TokenCount) then
+            Exit; // Missing second radius
+          if not TryParseShapeRadius(Tokens[Idx], RadiusX) then
+            Exit;
+          Inc(Idx);
+          if Tokens[Idx].CompareText('at') then
+            Exit; // Only 1 radius supplied before 'at'
+          if not TryParseShapeRadius(Tokens[Idx], RadiusY) then
+            Exit;
+          Inc(Idx);
+        end;
+
+        if (Idx < TokenCount) then
+        begin
+          if not Tokens[Idx].CompareText('at') then
+            Exit;
+          Inc(Idx);
+
+          if not TryParsePosition(Tokens, Idx, TokenCount - Idx, CenterX, CenterY) then
+            Exit;
+        end;
+      end;
+
+    cskRect:
+      begin
+        // Per CSS Shapes 1 §2.2: rect( <top> <right> <bottom> <left> [ round <border-radius> ]? )
+        if (TokenCount < 4) then
+          Exit;
+
+        if not TryParseRectEdge(Tokens[0], RectShape.Top) then
+          Exit;
+        if not TryParseRectEdge(Tokens[1], RectShape.Right) then
+          Exit;
+        if not TryParseRectEdge(Tokens[2], RectShape.Bottom) then
+          Exit;
+        if not TryParseRectEdge(Tokens[3], RectShape.Left) then
+          Exit;
+
+        Idx := 4;
+        if (Idx < TokenCount) then
+        begin
+          if not Tokens[Idx].CompareText('round') then
+            Exit;
+          Inc(Idx);
+
+          if not TryParseBorderRadius(Tokens, Idx, TokenCount - Idx, RectShape.BorderRadius) then
+            Exit;
+        end;
+      end;
+
+    cskInset:
+      begin
+        // Per CSS Shapes 1 §2.2: inset( <length-percentage>{1,4} [ round <border-radius> ]? )
+        InsetCount := 0;
+        while (Idx < TokenCount) and (not Tokens[Idx].CompareText('round')) do
+        begin
+          if (InsetCount >= 4) then
+            Exit; // Too many inset values (max 4)
+          if not TryParseLengthToken(Tokens[Idx], InsetVals[InsetCount]) then
+            Exit;
+          Inc(InsetCount);
+          Inc(Idx);
+        end;
+
+        if (InsetCount < 1) then
+          Exit; // At least 1 inset value is required
+
+        // Expand 1..4 values per CSS margin/padding shorthand rules
+        case InsetCount of
+          1:
+            begin
+              RectShape.Top :=    InsetVals[0];
+              RectShape.Right :=  InsetVals[0];
+              RectShape.Bottom := InsetVals[0];
+              RectShape.Left :=   InsetVals[0];
+            end;
+          2:
+            begin
+              RectShape.Top :=    InsetVals[0];
+              RectShape.Right :=  InsetVals[1];
+              RectShape.Bottom := InsetVals[0];
+              RectShape.Left :=   InsetVals[1];
+            end;
+          3:
+            begin
+              RectShape.Top :=    InsetVals[0];
+              RectShape.Right :=  InsetVals[1];
+              RectShape.Bottom := InsetVals[2];
+              RectShape.Left :=   InsetVals[1];
+            end;
+          4:
+            begin
+              RectShape.Top :=    InsetVals[0];
+              RectShape.Right :=  InsetVals[1];
+              RectShape.Bottom := InsetVals[2];
+              RectShape.Left :=   InsetVals[3];
+            end;
+        end;
+
+        if (Idx < TokenCount) then
+        begin
+          if not Tokens[Idx].CompareText('round') then
+            Exit;
+          Inc(Idx);
+
+          if not TryParseBorderRadius(Tokens, Idx, TokenCount - Idx, RectShape.BorderRadius) then
+            Exit;
+        end;
+      end;
+
+    cskXywh:
+      begin
+        // Per CSS Shapes 1 §2.2: xywh( <length-percentage>{2} <length-percentage [0,inf]>{2} [ round <border-radius> ]? )
+        if (TokenCount < 4) then
+          Exit;
+
+        if not TryParseLengthToken(Tokens[0], XywhShape.X) then
+          Exit;
+        if not TryParseLengthToken(Tokens[1], XywhShape.Y) then
+          Exit;
+        if (not TryParseLengthToken(Tokens[2], XywhShape.Width)) or (XywhShape.Width.Value < 0) then
+          Exit;
+        if (not TryParseLengthToken(Tokens[3], XywhShape.Height)) or (XywhShape.Height.Value < 0) then
+          Exit;
+
+        Idx := 4;
+        if (Idx < TokenCount) then
+        begin
+          if not Tokens[Idx].CompareText('round') then
+            Exit;
+          Inc(Idx);
+
+          if not TryParseBorderRadius(Tokens, Idx, TokenCount - Idx, XywhShape.BorderRadius) then
+            Exit;
+        end;
+      end;
+  else
+    Exit;
+  end;
+
+  AShape.Kind := ShapeKind;
+  AShape.GeometryBox := GeomBox;
+  case ShapeKind of
+    cskCircle:
+      begin
+        AShape.Circle.Radius := Radius;
+        AShape.Circle.CenterX := CenterX;
+        AShape.Circle.CenterY := CenterY;
+      end;
+
+    cskEllipse:
+      begin
+        AShape.Ellipse.RadiusX := RadiusX;
+        AShape.Ellipse.RadiusY := RadiusY;
+        AShape.Ellipse.CenterX := CenterX;
+        AShape.Ellipse.CenterY := CenterY;
+      end;
+
+    cskRect:
+      AShape.Rect := RectShape;
+
+    cskInset:
+      AShape.Inset := RectShape;
+
+    cskXywh:
+      AShape.Xywh := XywhShape;
+  end;
+  Result := True;
+end;
+
+{$if defined(UNIT_TEST)}
+class function TSvgClipShape.TryParse(const AStr: UTF8String; out AShape: TSvgClipShape): Boolean;
+begin
+  Result := TryParse(TValuePUtf8Char.FromString(AStr), AShape);
+end;
+{$ifend}
+
+
+//------------------------------------------------------------------------------
+//
 //      TSvgColor
 //
 //------------------------------------------------------------------------------
@@ -2659,6 +3811,7 @@ var
 begin
   // Trim
   AColorStr.Trim;
+  AColorStr.TrimEnd;
 
   if (AColorStr.Len = 0) then
     Exit(None);

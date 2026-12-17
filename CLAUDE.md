@@ -287,7 +287,7 @@ The `Setup/` directory contains InnoSetup scripts for automatic installation:
 - Provides native Delphi SVG rendering
 
 ### Graphics32 Library
-- Location: `Graphics32/` directory (included: `Source` of https://github.com/graphics32/graphics32, commit 3032b634 of 14 Dec 2026, with no local changes: the fixes made here for Delphi 10.3/10.4 were merged upstream; any future local change must be marked with `// SVGIconImageList:` and kept when the sources are updated)
+- Location: `Graphics32/` directory (included: `Source` of https://github.com/graphics32/graphics32, commit cf289806 of 16 Dec 2026, with no local changes: the fixes made here for Delphi 10.3/10.4 were merged upstream; any future local change must be marked with `// SVGIconImageList:` and kept when the sources are updated)
 - License: MPL 1.1 or LGPL 2.1 with linking exception
 - Version: 4.0 (with native SVG support)
 - Available as optional VCL engine via `{$DEFINE Graphics32_SVGEngine}`

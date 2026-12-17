@@ -326,6 +326,7 @@ type
     procedure RenderTextNode(ATarget: TCustomBitmap32; ATextNode: TSvgTextNode);
     procedure RenderGroupNode(ATarget: TCustomBitmap32; AGroupNode: TSvgCustomGroupNode);
     procedure RenderClipPathNode(AMaskBmp: TCustomBitmap32; AClipNode: TSvgClipPathNode; const AUserObjectBounds: TFloatRect; const ARoiRect: TRect);
+    procedure RenderClipShape(AMaskBmp: TCustomBitmap32; ANode: TSvgNode; const AUserObjectBounds: TFloatRect);
     procedure RenderMaskNode(AMaskBmp: TCustomBitmap32; AMaskNode: TSvgMaskNode; const AUserObjectBounds, ATargetBounds: TFloatRect; const ARoiRect: TRect);
     procedure RenderMarker(ATarget: TCustomBitmap32; AMarker: TSvgMarkerNode; const AVertex: TFloatPoint; AAngle: Single; AStrokeWidth: Single); // Angle is in radians!
     procedure RenderMarkers(ATarget: TCustomBitmap32; APathNode: TSvgPathNode; const AMarkerVertices: TSvgPathNode.TMarkerVertices; AStrokeWidth: Single);
@@ -336,7 +337,9 @@ type
     procedure RenderNodeUnfiltered(ATarget: TCustomBitmap32; ANode: TSvgNode);
     function CanCullNode(ATarget: TCustomBitmap32; ANode: TSvgNode): boolean;
     function CanRasterizeText(ABitmap: TCustomBitmap32): boolean;
+    procedure ApplyClipPath(ATarget: TCustomBitmap32; ANode: TSvgNode; const AUserObjectBounds: TFloatRect; const ARoiRect: TRect; ATranslate: boolean = True);
     procedure ApplyClipPathNode(ATarget: TCustomBitmap32; AClipNode: TSvgClipPathNode; const AUserObjectBounds: TFloatRect; const ARoiRect: TRect; ATranslate: boolean = True);
+    procedure ApplyClipShape(ATarget: TCustomBitmap32; ANode: TSvgNode; const AUserObjectBounds: TFloatRect; const ARoiRect: TRect; ATranslate: boolean = True);
     procedure ApplyMaskNode(ATarget: TCustomBitmap32; AMaskNode: TSvgMaskNode; const AUserObjectBounds, ATargetBounds: TFloatRect; const ARoiRect: TRect);
     function GetTransformedPoints(const APoints: TArrayOfArrayOfFloatPoint): TArrayOfArrayOfFloatPoint;
     function GetPathBounds(const APoints: TArrayOfArrayOfFloatPoint): TFloatRect;
@@ -357,6 +360,17 @@ type
     procedure BeginRenderClipPath;
     procedure EndRenderClipPath;
     property IsRenderingClipPath: boolean read GetIsRenderingClipPath;
+    // NeedsOffscreenSurface: Centralized check determining whether ANode requires
+    // offscreen surface allocation for clip-path, mask, opacity, blend mode, or
+    // container isolation, and resolves the effective blend mode to use when
+    // compositing. Depends on ANode.InheritsBlendMode and
+    // ANode.NeedsOffscreenIsolation(FDocumentRoot).
+    function NeedsOffscreenSurface(ANode: TSvgNode; out ABlendMode: TSvgBlendMode): Boolean;
+    // CompositeOffscreenSurface: Applies clip-path, alpha mask, opacity, and
+    // blends AOffscreenBmp onto ATarget at ARoi's origin in the standard SVG
+    // compositing order (clip-path -> mask -> opacity -> blend).
+    procedure CompositeOffscreenSurface(ATarget, AOffscreenBmp: TCustomBitmap32; ANode: TSvgNode;
+      const AObjectBounds, AUnclippedWorldBounds: TFloatRect; const ARoi: TRect; ABlendMode: TSvgBlendMode);
 
     property Target: TCustomBitmap32 read FTarget;
     property Resampler[Quality: TResamplerQuality]: TCustomResampler read GetResampler;
@@ -1774,6 +1788,52 @@ begin
   BlendOffscreenSurface(ATarget, ASource, ABlendMode, 0, 0);
 end;
 
+function TSvgRenderer.NeedsOffscreenSurface(ANode: TSvgNode; out ABlendMode: TSvgBlendMode): Boolean;
+begin
+  ABlendMode := bmNormal;
+  // Per W3C SVG 1.1 §15.2, bypass offscreen surface creation for the node being
+  // filtered when generating SourceGraphic (RenderFilter applies clip/mask/opacity
+  // after filter execution).
+  if (ANode = nil) or (ANode = FFilteredNode) then
+    Exit(False);
+
+  if not IsRenderingClipPath then
+  begin
+    if ANode.InheritsBlendMode then
+      ABlendMode := GetEffectiveMixBlendMode(ANode)
+    else
+      ABlendMode := ANode.MixBlendMode;
+  end;
+
+  // Per W3C SVG 1.1 §14.3.5, offscreen opacity/mask/blend/isolation allocation
+  // is bypassed inside a <clipPath>, while clip-path references still apply.
+  Result := (ANode.HasClipPath) or
+    ((not IsRenderingClipPath) and
+     ((ANode.Opacity < 1.0) or
+      (ANode.ResolvedMask <> nil) or
+      (ANode.InheritsBlendMode and (ABlendMode <> bmNormal)) or
+      ANode.NeedsOffscreenIsolation(FDocumentRoot)));
+end;
+
+procedure TSvgRenderer.CompositeOffscreenSurface(ATarget, AOffscreenBmp: TCustomBitmap32; ANode: TSvgNode;
+  const AObjectBounds, AUnclippedWorldBounds: TFloatRect; const ARoi: TRect; ABlendMode: TSvgBlendMode);
+begin
+  if (ANode.HasClipPath) then
+    ApplyClipPath(AOffscreenBmp, ANode, AObjectBounds, ARoi);
+
+  if (not IsRenderingClipPath) and (ANode.ResolvedMask <> nil) then
+    ApplyMaskNode(AOffscreenBmp, ANode.ResolvedMask, AObjectBounds, AUnclippedWorldBounds, ARoi);
+
+  // Opacity and mix-blend-mode are bypassed when evaluating <clipPath> geometry.
+  if (not IsRenderingClipPath) and (ANode.Opacity < 1.0) then
+    ApplyOpacity(AOffscreenBmp, ANode.Opacity);
+
+  if IsRenderingClipPath then
+    BlendOffscreenSurface(ATarget, AOffscreenBmp, bmNormal, ARoi.Left, ARoi.Top)
+  else
+    BlendOffscreenSurface(ATarget, AOffscreenBmp, ABlendMode, ARoi.Left, ARoi.Top);
+end;
+
 function TSvgRenderer.GetTransformedPoints(const APoints: TArrayOfArrayOfFloatPoint): TArrayOfArrayOfFloatPoint;
 var
   i, j, len: Integer;
@@ -2104,7 +2164,7 @@ begin
       // W3C SVG 1.1 §14.3.5:
       // If a child inside <clipPath> has a 'clip-path' property, the child shape
       // is clipped by that referenced clipPath before unioning with other children.
-      if (APathNode.ResolvedClipPath <> nil) then
+      if (APathNode.HasClipPath) then
       begin
         OffscreenBmp := GetOffscreenBitmap(RoiRect.Width, RoiRect.Height, True);
         try
@@ -2112,7 +2172,7 @@ begin
           RenderPolyPolygon(OffscreenBmp, nil, 1.0, FillColor, TransformedPoints, APathNode.Fill.FillRule);
 
           HasObjectBoundingBox := False;
-          ApplyClipPathNode(OffscreenBmp, APathNode.ResolvedClipPath, ObjectBoundingBox, RoiRect);
+          ApplyClipPath(OffscreenBmp, APathNode, ObjectBoundingBox, RoiRect);
           BlendOffscreenSurface(ATarget, OffscreenBmp, bmNormal, RoiRect.Left, RoiRect.Top);
         finally
           ReleaseOffscreenBitmap(OffscreenBmp);
@@ -2142,7 +2202,7 @@ begin
   end else
   begin
     EffectiveBlendMode := GetEffectiveMixBlendMode(APathNode);
-    NeedsOffscreen := (EffectiveBlendMode <> bmNormal) or (APathNode.ResolvedClipPath <> nil) or
+    NeedsOffscreen := (EffectiveBlendMode <> bmNormal) or (APathNode.HasClipPath) or
                       (APathNode.ResolvedMask <> nil);
     if (not NeedsOffscreen) and (APathNode.Opacity < 1.0) then
     begin
@@ -2252,20 +2312,12 @@ begin
     *)
     if NeedsOffscreen then
     begin
-      // Apply ClipPath in ROI space
-      if (APathNode.ResolvedClipPath <> nil) then
-        ApplyClipPathNode(OffscreenBmp, APathNode.ResolvedClipPath, ObjectBoundingBox, RoiRect);
+      if (APathNode.HasClipPath) or (APathNode.ResolvedMask <> nil) then
+        BoundingBox := ObjectBoundingBox
+      else
+        BoundingBox := Default(TFloatRect);
 
-      // Apply Alpha Mask in ROI space
-      if (APathNode.ResolvedMask <> nil) then
-        ApplyMaskNode(OffscreenBmp, APathNode.ResolvedMask, ObjectBoundingBox, FloatRoi, RoiRect);
-
-      // Apply Opacity
-      if (APathNode.Opacity < 1.0) then
-        ApplyOpacity(OffscreenBmp, APathNode.Opacity);
-
-      // Blend ROI offscreen surface onto destination target at ROI origin
-      BlendOffscreenSurface(ATarget, OffscreenBmp, EffectiveBlendMode, RoiRect.Left, RoiRect.Top);
+      CompositeOffscreenSurface(ATarget, OffscreenBmp, APathNode, BoundingBox, FloatRoi, RoiRect, EffectiveBlendMode);
     end;
 
   finally
@@ -2280,22 +2332,39 @@ begin
   if (AMaskNode = nil) then
     exit;
 
-  MaskBmp := GetOffscreenBitmap(ATarget.Width, ATarget.Height, False); // RenderMaskNode clears bitmap
+  // Guard against self-referencing / cyclic mask chains
+  if (FRecursionDepth > cMaxRecursions) then
+    exit;
+
+  Inc(FRecursionDepth);
   try
-
-    FTransformation.Push;
+    MaskBmp := GetOffscreenBitmap(ATarget.Width, ATarget.Height, False); // RenderMaskNode clears bitmap
     try
-      FTransformation.Translate(-ARoiRect.Left, -ARoiRect.Top);
 
-      RenderMaskNode(MaskBmp, AMaskNode, AUserObjectBounds, ATargetBounds, ARoiRect);
+      FTransformation.Push;
+      try
+        FTransformation.Translate(-ARoiRect.Left, -ARoiRect.Top);
+
+        RenderMaskNode(MaskBmp, AMaskNode, AUserObjectBounds, ATargetBounds, ARoiRect);
+      finally
+        FTransformation.Pop;
+      end;
+
+      // If a 'mask' property is specified on the <mask> element itself,
+      // apply the referenced mask to this mask's rendered surface.
+      if (AMaskNode.ResolvedMask <> nil) and (AMaskNode.ResolvedMask <> AMaskNode) then
+        ApplyMaskNode(MaskBmp, AMaskNode.ResolvedMask, AUserObjectBounds, ATargetBounds, ARoiRect);
+
+      if (AMaskNode.MaskType = mtAlpha) then
+        ApplyAlphaMask(MaskBmp, ATarget)
+      else
+        ApplyLuminanceMask(MaskBmp, ATarget);
+
     finally
-      FTransformation.Pop;
+      ReleaseOffscreenBitmap(MaskBmp);
     end;
-
-    ApplyLuminanceMask(MaskBmp, ATarget);
-
   finally
-    ReleaseOffscreenBitmap(MaskBmp);
+    Dec(FRecursionDepth);
   end;
 end;
 
@@ -2303,6 +2372,19 @@ procedure TSvgRenderer.AdjustOffscreenOffset(X, Y: integer);
 begin
   Inc(FOffscreenOffset.X, X);
   Inc(FOffscreenOffset.Y, Y);
+end;
+
+procedure TSvgRenderer.ApplyClipPath(ATarget: TCustomBitmap32; ANode: TSvgNode; const AUserObjectBounds: TFloatRect;
+  const ARoiRect: TRect; ATranslate: boolean);
+begin
+  if (ANode = nil) then
+    Exit;
+
+  if (ANode.ResolvedClipPath <> nil) then
+    ApplyClipPathNode(ATarget, ANode.ResolvedClipPath, AUserObjectBounds, ARoiRect, ATranslate)
+  else
+  if (not ANode.ClipPathShape.IsNone) then
+    ApplyClipShape(ATarget, ANode, AUserObjectBounds, ARoiRect, ATranslate);
 end;
 
 procedure TSvgRenderer.ApplyClipPathNode(ATarget: TCustomBitmap32; AClipNode: TSvgClipPathNode; const AUserObjectBounds: TFloatRect;
@@ -2331,6 +2413,436 @@ begin
   finally
     if (ATranslate) then
       FTransformation.Pop;
+  end;
+end;
+
+procedure TSvgRenderer.ApplyClipShape(ATarget: TCustomBitmap32; ANode: TSvgNode; const AUserObjectBounds: TFloatRect;
+  const ARoiRect: TRect; ATranslate: boolean);
+var
+  MaskBmp: TCustomBitmap32;
+begin
+  if (ANode = nil) or (ANode.ClipPathShape.IsNone) then
+    Exit;
+
+  if (ATranslate) then
+    FTransformation.Push;
+  try
+    if (ATranslate) then
+      FTransformation.Translate(-ARoiRect.Left, -ARoiRect.Top);
+
+    MaskBmp := GetOffscreenBitmap(ATarget.Width, ATarget.Height, False); // RenderClipShape clears bitmap
+    try
+      RenderClipShape(MaskBmp, ANode, AUserObjectBounds);
+
+      ApplyAlphaMask(MaskBmp, ATarget);
+    finally
+      ReleaseOffscreenBitmap(MaskBmp);
+    end;
+  finally
+    if (ATranslate) then
+      FTransformation.Pop;
+  end;
+end;
+
+procedure TSvgRenderer.RenderClipShape(AMaskBmp: TCustomBitmap32; ANode: TSvgNode; const AUserObjectBounds: TFloatRect);
+
+  procedure RenderRoundedClipRect(const ARect, ARefBox: TFloatRect; const ABorderRadius: TSvgClipBorderRadius);
+  var
+    RectW, RectH: Single;
+    CornerRx, CornerRy: array[TSvgClipCorner] of Single;
+    Corner: TSvgClipCorner;
+    Scale, MatScale: Single;
+    HasAnyRadius: Boolean;
+    Points: TArrayOfFloatPoint;
+    PointCount: Integer;
+    i: Integer;
+
+    procedure AppendPoint(const AX, AY: Single);
+    begin
+      if (PointCount >= Length(Points)) then
+        SetLength(Points, Max(16, Length(Points) * 2));
+      Points[PointCount] := FloatPoint(AX, AY);
+      Inc(PointCount);
+    end;
+
+    procedure AppendCornerArc(const ACx, ACy, ARx, ARy, AStartAngle, AEndAngle: Single);
+    var
+      ArcSteps, k: Integer;
+      Angle: Single;
+      S, C: Single;
+    begin
+      ArcSteps := Max(2, Integer(CalculateCircleSteps(Max(ARx, ARy) * MatScale) div 4));
+      for k := 0 to ArcSteps do
+      begin
+        Angle := AStartAngle + (AEndAngle - AStartAngle) * (k / ArcSteps);
+        GR32_Math.SinCos(Angle, S, C);
+        AppendPoint(ACx + ARx * C, ACy + ARy * S);
+      end;
+    end;
+
+  begin
+    RectW := ARect.Right - ARect.Left;
+    RectH := ARect.Bottom - ARect.Top;
+    if (RectW <= 0.0) or (RectH <= 0.0) then
+      Exit;
+
+    HasAnyRadius := False;
+    for Corner := Low(TSvgClipCorner) to High(TSvgClipCorner) do
+    begin
+      if ABorderRadius.HasRadius then
+      begin
+        CornerRx[Corner] := Max(0.0, ANode.GetSizePx(ABorderRadius.RadiusX[Corner], ARefBox.Width));
+        CornerRy[Corner] := Max(0.0, ANode.GetSizePx(ABorderRadius.RadiusY[Corner], ARefBox.Height));
+        if (CornerRx[Corner] <= 0.0) or (CornerRy[Corner] <= 0.0) then
+        begin
+          CornerRx[Corner] := 0.0;
+          CornerRy[Corner] := 0.0;
+        end else
+          HasAnyRadius := True;
+      end else
+      begin
+        CornerRx[Corner] := 0.0;
+        CornerRy[Corner] := 0.0;
+      end;
+    end;
+
+    if not HasAnyRadius then
+    begin
+      SetLength(Points, 4);
+      Points[0] := FTransformation.Transform(FloatPoint(ARect.Left, ARect.Top));
+      Points[1] := FTransformation.Transform(FloatPoint(ARect.Right, ARect.Top));
+      Points[2] := FTransformation.Transform(FloatPoint(ARect.Right, ARect.Bottom));
+      Points[3] := FTransformation.Transform(FloatPoint(ARect.Left, ARect.Bottom));
+      RenderPolyPolygon(AMaskBmp, nil, 1.0, TSvgColor.Create(clWhite32), PolyPolygon(Points), pfWinding);
+      Exit;
+    end;
+
+    // Reduce overlapping corner radii proportionally per CSS Backgrounds & Borders Level 3 §4.5
+    Scale := 1.0;
+    if (CornerRx[ccTopLeft] + CornerRx[ccTopRight] > RectW) then
+      Scale := Min(Scale, RectW / (CornerRx[ccTopLeft] + CornerRx[ccTopRight]));
+    if (CornerRx[ccBottomLeft] + CornerRx[ccBottomRight] > RectW) then
+      Scale := Min(Scale, RectW / (CornerRx[ccBottomLeft] + CornerRx[ccBottomRight]));
+    if (CornerRy[ccTopLeft] + CornerRy[ccBottomLeft] > RectH) then
+      Scale := Min(Scale, RectH / (CornerRy[ccTopLeft] + CornerRy[ccBottomLeft]));
+    if (CornerRy[ccTopRight] + CornerRy[ccBottomRight] > RectH) then
+      Scale := Min(Scale, RectH / (CornerRy[ccTopRight] + CornerRy[ccBottomRight]));
+
+    if (Scale < 1.0) then
+      for Corner := Low(TSvgClipCorner) to High(TSvgClipCorner) do
+      begin
+        CornerRx[Corner] := CornerRx[Corner] * Scale;
+        CornerRy[Corner] := CornerRy[Corner] * Scale;
+      end;
+
+    MatScale := TFloatMatrixHelper(FTransformation.Matrix).GetScale;
+    if (MatScale <= 0.0) then
+      MatScale := 1.0;
+
+    PointCount := 0;
+    Points := nil;
+
+    // Top-left corner
+    if (CornerRx[ccTopLeft] > 0.0) then
+      AppendCornerArc(ARect.Left + CornerRx[ccTopLeft], ARect.Top + CornerRy[ccTopLeft],
+        CornerRx[ccTopLeft], CornerRy[ccTopLeft], Pi, 1.5 * Pi)
+    else
+      AppendPoint(ARect.Left, ARect.Top);
+
+    // Top-right corner
+    if (CornerRx[ccTopRight] > 0.0) then
+      AppendCornerArc(ARect.Right - CornerRx[ccTopRight], ARect.Top + CornerRy[ccTopRight],
+        CornerRx[ccTopRight], CornerRy[ccTopRight], 1.5 * Pi, 2.0 * Pi)
+    else
+      AppendPoint(ARect.Right, ARect.Top);
+
+    // Bottom-right corner
+    if (CornerRx[ccBottomRight] > 0.0) then
+      AppendCornerArc(ARect.Right - CornerRx[ccBottomRight], ARect.Bottom - CornerRy[ccBottomRight],
+        CornerRx[ccBottomRight], CornerRy[ccBottomRight], 0.0, 0.5 * Pi)
+    else
+      AppendPoint(ARect.Right, ARect.Bottom);
+
+    // Bottom-left corner
+    if (CornerRx[ccBottomLeft] > 0.0) then
+      AppendCornerArc(ARect.Left + CornerRx[ccBottomLeft], ARect.Bottom - CornerRy[ccBottomLeft],
+        CornerRx[ccBottomLeft], CornerRy[ccBottomLeft], 0.5 * Pi, Pi)
+    else
+      AppendPoint(ARect.Left, ARect.Bottom);
+
+    SetLength(Points, PointCount);
+    for i := 0 to PointCount - 1 do
+      Points[i] := FTransformation.Transform(Points[i]);
+
+    RenderPolyPolygon(AMaskBmp, nil, 1.0, TSvgColor.Create(clWhite32), PolyPolygon(Points), pfWinding);
+  end;
+
+var
+  Shape: TSvgClipShape;
+  RefBox, ClipRect: TFloatRect;
+  Cx, Cy, Radius, Rx, Ry: Single;
+  MatScale: Single;
+  Steps: Cardinal;
+  Points: TArrayOfFloatPoint;
+  PolyPoints: TArrayOfArrayOfFloatPoint;
+  PolyClosed: TPolyClosedState;
+  PathCommands: TSvgPathCommands;
+  ObjMat: TFloatMatrixHelper;
+  FillMode: TPolyFillMode;
+  i: integer;
+begin
+  if (AMaskBmp = nil) then
+    Exit;
+
+  AMaskBmp.Clear(0);
+
+  if (ANode = nil) or (ANode.ClipPathShape.IsNone) then
+    Exit;
+
+  Shape := ANode.ClipPathShape;
+
+  // Determine reference box per CSS Masking Level 1 §5.1:
+  // For SVG elements without an associated CSS layout box, margin-box, border-box,
+  // padding-box, content-box, and the omitted default all compute to fill-box.
+  case Shape.GeometryBox of
+    cgbStrokeBox:
+      RefBox := ANode.GetStrokeBoundingBox(FViewportRect);
+
+    cgbViewBox:
+      RefBox := FViewportRect;
+  else
+    RefBox := AUserObjectBounds;
+  end;
+
+  case Shape.Kind of
+    cskCircle:
+      begin
+        // Resolve center position against reference box
+        if (Shape.Circle.CenterX.Edge = cpeEnd) then
+          Cx := RefBox.Right - ANode.GetSizePx(Shape.Circle.CenterX.Offset, RefBox.Width)
+        else
+          Cx := RefBox.Left + ANode.GetSizePx(Shape.Circle.CenterX.Offset, RefBox.Width);
+
+        if (Shape.Circle.CenterY.Edge = cpeEnd) then
+          Cy := RefBox.Bottom - ANode.GetSizePx(Shape.Circle.CenterY.Offset, RefBox.Height)
+        else
+          Cy := RefBox.Top + ANode.GetSizePx(Shape.Circle.CenterY.Offset, RefBox.Height);
+
+        // Resolve radius per CSS Shapes Level 1 §2.2
+        case Shape.Circle.Radius.Kind of
+          crkClosestSide:
+            Radius := Min(Min(Abs(Cx - RefBox.Left), Abs(RefBox.Right - Cx)),
+                          Min(Abs(Cy - RefBox.Top),  Abs(RefBox.Bottom - Cy)));
+
+          crkFarthestSide:
+            Radius := Max(Max(Abs(Cx - RefBox.Left), Abs(RefBox.Right - Cx)),
+                          Max(Abs(Cy - RefBox.Top),  Abs(RefBox.Bottom - Cy)));
+
+          crkLength:
+            Radius := ANode.GetSizePx(Shape.Circle.Radius.Value, RefBox);
+        else
+          Exit;
+        end;
+
+        if (Radius <= 0.0) then
+          Exit;
+
+        // Normally we would:
+        //   1. Transform the circle into another shape.
+        //   2. Flatten it as whatever shape it has become (e.g. a sheared ellipse).
+        //   3. Render the flattened polygon.
+        // Instead we:
+        //   1. Transform the radius (simple scale).
+        //   2. Flatten as a circle.
+        //   3. Transform the flattened polygon.
+        //   4. Render the polygon.
+        // We do this for simplicity, to avoid having to duplicate the whole
+        // circle-to-4-arc-segments tranformation nightmare (see TSvgPathNode
+        // flattening).
+        MatScale := TFloatMatrixHelper(FTransformation.Matrix).GetScale;
+        if (MatScale <= 0.0) then
+          MatScale := 1.0;
+
+        Steps := CalculateCircleSteps(Radius * MatScale);
+        Points := Circle(FloatPoint(Cx, Cy), Radius, Steps);
+        for i := 0 to High(Points) do
+          Points[i] := FTransformation.Transform(Points[i]);
+
+        RenderPolyPolygon(AMaskBmp, nil, 1.0, TSvgColor.Create(clWhite32), PolyPolygon(Points), pfWinding);
+      end;
+
+    cskEllipse:
+      begin
+        // Resolve center position against reference box
+        if (Shape.Ellipse.CenterX.Edge = cpeEnd) then
+          Cx := RefBox.Right - ANode.GetSizePx(Shape.Ellipse.CenterX.Offset, RefBox.Width)
+        else
+          Cx := RefBox.Left + ANode.GetSizePx(Shape.Ellipse.CenterX.Offset, RefBox.Width);
+
+        if (Shape.Ellipse.CenterY.Edge = cpeEnd) then
+          Cy := RefBox.Bottom - ANode.GetSizePx(Shape.Ellipse.CenterY.Offset, RefBox.Height)
+        else
+          Cy := RefBox.Top + ANode.GetSizePx(Shape.Ellipse.CenterY.Offset, RefBox.Height);
+
+        // Resolve horizontal radius (rx) per CSS Shapes Level 1 §2.2
+        case Shape.Ellipse.RadiusX.Kind of
+          crkClosestSide:
+            Rx := Min(Abs(Cx - RefBox.Left), Abs(RefBox.Right - Cx));
+
+          crkFarthestSide:
+            Rx := Max(Abs(Cx - RefBox.Left), Abs(RefBox.Right - Cx));
+
+          crkLength:
+            Rx := ANode.GetSizePx(Shape.Ellipse.RadiusX.Value, RefBox.Width);
+        else
+          Exit;
+        end;
+
+        // Resolve vertical radius (ry) per CSS Shapes Level 1 §2.2
+        case Shape.Ellipse.RadiusY.Kind of
+          crkClosestSide:
+            Ry := Min(Abs(Cy - RefBox.Top), Abs(RefBox.Bottom - Cy));
+
+          crkFarthestSide:
+            Ry := Max(Abs(Cy - RefBox.Top), Abs(RefBox.Bottom - Cy));
+
+          crkLength:
+            Ry := ANode.GetSizePx(Shape.Ellipse.RadiusY.Value, RefBox.Height);
+        else
+          Exit;
+        end;
+
+        if (Rx <= 0.0) or (Ry <= 0.0) then
+          Exit;
+
+        MatScale := TFloatMatrixHelper(FTransformation.Matrix).GetScale;
+        if (MatScale <= 0.0) then
+          MatScale := 1.0;
+
+        Steps := CalculateCircleSteps(Max(Rx, Ry) * MatScale);
+        Points := GR32_VectorUtils.Ellipse(FloatPoint(Cx, Cy), FloatPoint(Rx, Ry), Steps);
+        for i := 0 to High(Points) do
+          Points[i] := FTransformation.Transform(Points[i]);
+
+        RenderPolyPolygon(AMaskBmp, nil, 1.0, TSvgColor.Create(clWhite32), PolyPolygon(Points), pfWinding);
+      end;
+
+    cskRect:
+      begin
+        // Resolve rect(top right bottom left [round <border-radius>]) per CSS Shapes Level 1 §2.2
+        if Shape.Rect.Top.IsAuto then
+          ClipRect.Top := RefBox.Top
+        else
+          ClipRect.Top := RefBox.Top + ANode.GetSizePx(Shape.Rect.Top, RefBox.Height);
+
+        if Shape.Rect.Right.IsAuto then
+          ClipRect.Right := RefBox.Right
+        else
+          ClipRect.Right := RefBox.Left + ANode.GetSizePx(Shape.Rect.Right, RefBox.Width);
+
+        if Shape.Rect.Bottom.IsAuto then
+          ClipRect.Bottom := RefBox.Bottom
+        else
+          ClipRect.Bottom := RefBox.Top + ANode.GetSizePx(Shape.Rect.Bottom, RefBox.Height);
+
+        if Shape.Rect.Left.IsAuto then
+          ClipRect.Left := RefBox.Left
+        else
+          ClipRect.Left := RefBox.Left + ANode.GetSizePx(Shape.Rect.Left, RefBox.Width);
+
+        RenderRoundedClipRect(ClipRect, RefBox, Shape.Rect.BorderRadius);
+      end;
+
+    cskInset:
+      begin
+        // Resolve inset(top right bottom left [round <border-radius>]) per CSS Shapes Level 1 §2.2
+        ClipRect.Top := RefBox.Top + ANode.GetSizePx(Shape.Inset.Top, RefBox.Height);
+        ClipRect.Right := RefBox.Right - ANode.GetSizePx(Shape.Inset.Right, RefBox.Width);
+        ClipRect.Bottom := RefBox.Bottom - ANode.GetSizePx(Shape.Inset.Bottom, RefBox.Height);
+        ClipRect.Left := RefBox.Left + ANode.GetSizePx(Shape.Inset.Left, RefBox.Width);
+
+        RenderRoundedClipRect(ClipRect, RefBox, Shape.Inset.BorderRadius);
+      end;
+
+    cskXywh:
+      begin
+        // Resolve xywh(x y width height [round <border-radius>]) per CSS Shapes Level 1 §2.2
+        ClipRect.Left := RefBox.Left + ANode.GetSizePx(Shape.Xywh.X, RefBox.Width);
+        ClipRect.Top := RefBox.Top + ANode.GetSizePx(Shape.Xywh.Y, RefBox.Height);
+        ClipRect.Right := ClipRect.Left + ANode.GetSizePx(Shape.Xywh.Width, RefBox.Width);
+        ClipRect.Bottom := ClipRect.Top + ANode.GetSizePx(Shape.Xywh.Height, RefBox.Height);
+
+        RenderRoundedClipRect(ClipRect, RefBox, Shape.Xywh.BorderRadius);
+      end;
+
+    cskGeometryBox:
+      begin
+        // Per CSS Masking Level 1 §5.1: standalone <geometry-box> clips to the edges of RefBox
+        RenderRoundedClipRect(RefBox, RefBox, Default(TSvgClipBorderRadius));
+      end;
+
+    cskPolygon:
+      begin
+        if (Length(Shape.PolygonPoints) < 3) then
+          Exit;
+
+        SetLength(Points, Length(Shape.PolygonPoints));
+        for i := 0 to High(Shape.PolygonPoints) do
+        begin
+          Points[i].X := RefBox.Left + ANode.GetSizePx(Shape.PolygonPoints[i].X, RefBox.Width);
+          Points[i].Y := RefBox.Top + ANode.GetSizePx(Shape.PolygonPoints[i].Y, RefBox.Height);
+          Points[i] := FTransformation.Transform(Points[i]);
+        end;
+
+        if (Shape.FillRule = cfrEvenOdd) then
+          FillMode := pfAlternate
+        else
+          FillMode := pfWinding;
+
+        RenderPolyPolygon(AMaskBmp, nil, 1.0, TSvgColor.Create(clWhite32), PolyPolygon(Points), FillMode);
+      end;
+
+    cskPath:
+      begin
+        if (Shape.PathData = '') then
+          Exit;
+
+        PathCommands := TSvgPathCommands.Create;
+        try
+          ParseSvgPathData(TValuePUtf8Char.FromString(Shape.PathData), PathCommands);
+          PathCommands.EndPath;
+          if (PathCommands.Count = 0) then
+            Exit;
+
+          FTransformation.Push;
+          try
+            // Per CSS Masking Level 1 §5.1: path() coordinates are relative to RefBox origin
+            if (RefBox.Left <> 0.0) or (RefBox.Top <> 0.0) then
+            begin
+              ObjMat.Matrix := IdentityMatrix;
+              ObjMat.Translate(RefBox.Left, RefBox.Top);
+              ApplyMatrix(ObjMat.Matrix);
+            end;
+
+            PolyClosed := nil;
+            PolyPoints := PathCommands.Flatten(FViewportRect, FTransformation, PolyClosed);
+          finally
+            FTransformation.Pop;
+          end;
+
+          if (Length(PolyPoints) = 0) then
+            Exit;
+
+          if (Shape.FillRule = cfrEvenOdd) then
+            FillMode := pfAlternate
+          else
+            FillMode := pfWinding;
+
+          RenderPolyPolygon(AMaskBmp, nil, 1.0, TSvgColor.Create(clWhite32), PolyPoints, FillMode);
+        finally
+          PathCommands.Free;
+        end;
+      end;
   end;
 end;
 
@@ -2401,7 +2913,8 @@ begin
       Inc(FRecursionDepth);
       try
 
-        ApplyClipPathNode(AMaskBmp, AClipNode.ResolvedClipPath, AUserObjectBounds, ARoiRect, False);
+        if AClipNode.HasClipPath then
+          ApplyClipPath(AMaskBmp, AClipNode, AUserObjectBounds, ARoiRect, False);
 
       finally
         Dec(FRecursionDepth);
@@ -2571,13 +3084,19 @@ end;
 
 procedure TSvgRenderer.RenderMarker(ATarget: TCustomBitmap32; AMarker: TSvgMarkerNode; const AVertex: TFloatPoint; AAngle: Single; AStrokeWidth: Single);
 var
-  mw, mh, rx, ry, scaleX, scaleY: Single;
-  markerMat: TFloatMatrixHelper;
+  mw, mh, rx, ry: Single;
+  vpMat: TFloatMatrixHelper;
   viewMat: TFloatMatrix;
   vpW, vpH: Single;
-  i: Integer;
+  i, k: Integer;
   markerViewBox: TSvgViewBox;
   RefPt: TFloatPoint;
+  MarkerClipRect, TransformedRect, ClipBounds: TFloatRect;
+  SavedClipRect, ClipRect, Roi: TRect;
+  IsAxisAligned: Boolean;
+  Pts: array[0..3] of TFloatPoint;
+  ClipPoly: TArrayOfArrayOfFloatPoint;
+  OffscreenBmp, MaskBmp: TCustomBitmap32;
 begin
   if (AMarker = nil) or (AMarker.Children.Count = 0) or (ATarget = nil) then
     Exit;
@@ -2592,27 +3111,21 @@ begin
   mw := AMarker.GetSizePx(AMarker.MarkerWidth, vpW);
   mh := AMarker.GetSizePx(AMarker.MarkerHeight, vpH);
 
-  if AMarker.MarkerUnits = muStrokeWidth then
-  begin
-    if AStrokeWidth <= 0 then
-      AStrokeWidth := 1.0;
-    scaleX := mw * AStrokeWidth;
-    scaleY := mh * AStrokeWidth;
-  end else
-  begin
-    scaleX := mw;
-    scaleY := mh;
-  end;
+  // Per SVG 1.1 §11.6.2, a markerWidth or markerHeight of <= 0 disables rendering of the marker.
+  if (mw <= 0) or (mh <= 0) then
+    Exit;
+
+  if (AMarker.MarkerUnits = muStrokeWidth) and (AStrokeWidth <= 0) then
+    AStrokeWidth := 1.0;
 
   rx := AMarker.GetSizePx(AMarker.RefX, mw);
   ry := AMarker.GetSizePx(AMarker.RefY, mh);
 
   // SVG Marker transformation sequence (innermost to outermost):
-  // 1. Local marker content -> Shift by (-refX, -refY) in viewBox user space
-  // 2. Map viewBox (0, 0, vbW, vbH) onto marker viewport (0, 0, mw, mh)
-  // 3. Scale by AStrokeWidth if markerUnits="strokeWidth"
-  // 4. Rotate by AAngle around origin (refX, refY)
-  // 5. Translate origin (refX, refY) to path vertex AVertex
+  // 1. Local marker content -> Map viewBox onto marker viewport (0, 0, mw, mh) via viewMat
+  // 2. Clip to marker viewport (0, 0, mw, mh) when overflow is hidden or scroll
+  // 3. Shift by (-RefPt.X, -RefPt.Y), scale by AStrokeWidth (if strokeWidth units),
+  //    rotate by AAngle, and translate to path vertex AVertex via vpMat
   if AMarker.ViewBox.IsValid then
   begin
     markerViewBox := AMarker.ViewBox;
@@ -2622,27 +3135,124 @@ begin
         AMarker.GetSizePx(AMarker.RefX, markerViewBox.Width),
         AMarker.GetSizePx(AMarker.RefY, markerViewBox.Height)
       ));
-    markerMat.Matrix := viewMat;
-    markerMat.Translate(-RefPt.X, -RefPt.Y);
-    if AMarker.MarkerUnits = muStrokeWidth then
-      markerMat.Scale(AStrokeWidth, AStrokeWidth);
   end else
   begin
-    markerMat.Matrix := IdentityMatrix;
-    markerMat.Translate(-rx, -ry);
-    markerMat.Scale(scaleX / mw, scaleY / mh);
+    viewMat := IdentityMatrix;
+    RefPt := FloatPoint(rx, ry);
   end;
 
+  vpMat.Matrix := IdentityMatrix;
+  vpMat.Translate(-RefPt.X, -RefPt.Y);
+  if AMarker.MarkerUnits = muStrokeWidth then
+    vpMat.Scale(AStrokeWidth, AStrokeWidth);
   if (AAngle <> 0) then
-    markerMat.Rotate(RadToDeg(AAngle));
-  markerMat.Translate(AVertex.X, AVertex.Y);
+    vpMat.Rotate(RadToDeg(AAngle));
+  vpMat.Translate(AVertex.X, AVertex.Y);
 
   FTransformation.Push;
   try
-    ApplyMatrix(markerMat.Matrix);
+    ApplyMatrix(vpMat.Matrix);
 
-    for i := 0 to AMarker.Children.Count - 1 do
-      RenderNode(ATarget, AMarker.Children[i]);
+    if (AMarker.Overflow in [ofHidden, ofScroll]) then
+    begin
+      MarkerClipRect := AMarker.GetClipRect(FloatRect(0, 0, mw, mh));
+      if MarkerClipRect.IsEmpty then
+        Exit;
+
+      IsAxisAligned := (Abs(FTransformation.Matrix[0, 1]) < 1e-5) and
+                       (Abs(FTransformation.Matrix[1, 0]) < 1e-5);
+      if IsAxisAligned then
+      begin
+        // Fast path: axis-aligned marker viewport maps directly to Bitmap.ClipRect.
+        TransformedRect := FTransformation.GetTransformedBounds(MarkerClipRect);
+        ClipRect := MakeRect(TransformedRect, rrOutside);
+        if not GR32.IntersectRect(ClipRect, ATarget.ClipRect, ClipRect) then
+          Exit;
+
+        SavedClipRect := ATarget.ClipRect;
+        try
+          ATarget.ClipRect := ClipRect;
+          ApplyMatrix(viewMat);
+          for i := 0 to AMarker.Children.Count - 1 do
+            RenderNode(ATarget, AMarker.Children[i]);
+        finally
+          ATarget.ClipRect := SavedClipRect;
+        end;
+      end else
+      begin
+        // Non-axis-aligned marker viewport (e.g. orient="auto" rotated marker):
+        // Render into an offscreen ROI and alpha-mask with the transformed viewport quad.
+        Pts[0] := FTransformation.Transform(FloatPoint(MarkerClipRect.Left, MarkerClipRect.Top));
+        Pts[1] := FTransformation.Transform(FloatPoint(MarkerClipRect.Right, MarkerClipRect.Top));
+        Pts[2] := FTransformation.Transform(FloatPoint(MarkerClipRect.Right, MarkerClipRect.Bottom));
+        Pts[3] := FTransformation.Transform(FloatPoint(MarkerClipRect.Left, MarkerClipRect.Bottom));
+
+        ClipBounds := FloatRect(Pts[0].X, Pts[0].Y, Pts[0].X, Pts[0].Y);
+        for k := 1 to 3 do
+        begin
+          if Pts[k].X < ClipBounds.Left then ClipBounds.Left := Pts[k].X;
+          if Pts[k].X > ClipBounds.Right then ClipBounds.Right := Pts[k].X;
+          if Pts[k].Y < ClipBounds.Top then ClipBounds.Top := Pts[k].Y;
+          if Pts[k].Y > ClipBounds.Bottom then ClipBounds.Bottom := Pts[k].Y;
+        end;
+
+        if not GR32.IntersectRect(ClipBounds, ClipBounds, FloatRect(ATarget.ClipRect)) then
+          Exit;
+
+        Roi := MakeRect(ClipBounds, rrOutside);
+        if (Roi.Width <= 0) or (Roi.Height <= 0) then
+          Exit;
+
+        OffscreenBmp := GetOffscreenBitmap(Roi.Width, Roi.Height, True);
+        try
+          FTransformation.Push;
+          Inc(FOffscreenOffset.X, Roi.Left);
+          Inc(FOffscreenOffset.Y, Roi.Top);
+          try
+            FTransformation.Translate(-Roi.Left, -Roi.Top);
+            ApplyMatrix(viewMat);
+            for i := 0 to AMarker.Children.Count - 1 do
+              RenderNode(OffscreenBmp, AMarker.Children[i]);
+          finally
+            Dec(FOffscreenOffset.X, Roi.Left);
+            Dec(FOffscreenOffset.Y, Roi.Top);
+            FTransformation.Pop;
+          end;
+
+          MaskBmp := GetOffscreenBitmap(Roi.Width, Roi.Height, False);
+          try
+            MaskBmp.Clear(0);
+            SetLength(ClipPoly, 1);
+            SetLength(ClipPoly[0], 4);
+            for k := 0 to 3 do
+            begin
+              ClipPoly[0][k].X := Pts[k].X - Roi.Left;
+              ClipPoly[0][k].Y := Pts[k].Y - Roi.Top;
+            end;
+
+            if FPolyRenderer = nil then
+              FPolyRenderer := DefaultPolygonRendererClass.Create(MaskBmp);
+            FPolyRenderer.Bitmap := MaskBmp;
+            FPolyRenderer.Color := clWhite32;
+            FPolyRenderer.FillMode := pfWinding;
+            FPolyRenderer.PolyPolygonFS(ClipPoly);
+
+            ApplyAlphaMask(MaskBmp, OffscreenBmp);
+          finally
+            ReleaseOffscreenBitmap(MaskBmp);
+          end;
+
+          BlendOffscreenSurface(ATarget, OffscreenBmp, bmNormal, Roi.Left, Roi.Top);
+        finally
+          ReleaseOffscreenBitmap(OffscreenBmp);
+        end;
+      end;
+    end else
+    begin
+      ApplyMatrix(viewMat);
+      for i := 0 to AMarker.Children.Count - 1 do
+        RenderNode(ATarget, AMarker.Children[i]);
+    end;
   finally
     FTransformation.Pop;
   end;
@@ -3152,139 +3762,17 @@ procedure TSvgRenderer.RenderGroupNode(ATarget: TCustomBitmap32; AGroupNode: TSv
       DoRenderChildren(ATargetSurface, AGroupNode);
   end;
 
-var
-  k: Integer;
-  OffscreenBmp: TCustomBitmap32;
-  GroupBounds, MaskObjectBounds: TFloatRect;
-  TargetWorldBounds, UnclippedWorldBounds: TFloatRect;
-  GroupRoi: TRect;
-  Points: array[0..3] of TFloatPoint;
-  NeedsOffscreen: Boolean;
-  EffectiveBlendMode: TSvgBlendMode;
 begin
+  // Note: Offscreen compositing (clip-path, mask, opacity, isolation,
+  // enable-background, and blend mode) is handled uniformly by RenderNode
+  // before dispatching to RenderNodeContent -> RenderGroupNode.
   if (AGroupNode = nil) or AGroupNode.IsDisplayNone or (not AGroupNode.PassesConditionalProcessing) then
     Exit;
 
   if (ATarget = nil) then
     Exit;
 
-  // Offscreen rendering required if we have transparency, a ClipPath, a Mask,
-  // or if Isolation = isoIsolate.
-  // Per W3C SVG 1.1 §14.3.5, offscreen opacity and mask/clip compositing are
-  // bypassed when rendering children inside a <clipPath>, but clip-path
-  // references on group elements still apply.
-  // Per W3C SVG 1.1 §15.2, clip-path, mask, and opacity on the filtered group itself
-  // are bypassed during SourceGraphic rasterization and applied after filter execution in RenderFilter.
-  if (AGroupNode = FFilteredNode) then
-    NeedsOffscreen := False
-  else
-    // Offscreen surface required if group has clip-path, opacity < 1, mask, isolation,
-    // or enable-background="new" (W3C SVG 1.1 §15.2.1: establishes a new background
-    // canvas initialized to transparent black).
-    // Note: For the root document node (FDocumentRoot), ATarget is already the target canvas
-    // establishing the background canvas per W3C SVG 1.1 §15.2.1; isolating FDocumentRoot into
-    // an offscreen buffer causes scale distortion and position shift under zoom/pan with clamped filters
-    // (per unit test TestEnableBackgroundRootZoomPan).
-    NeedsOffscreen := (AGroupNode.ResolvedClipPath <> nil) or
-                      ((not IsRenderingClipPath) and
-                       ((AGroupNode.Opacity < 1.0) or
-                        (AGroupNode.ResolvedMask <> nil) or
-                        (AGroupNode.Isolation = isoIsolate) or
-                        ((AGroupNode <> FDocumentRoot) and (AGroupNode.EnableBackground = ebNew))));
-
-  if not NeedsOffscreen then
-  begin
-    RenderChildren(ATarget);
-    exit;
-  end;
-
-  // Calculate group bounding box in world space for objectBoundingBox units and ROI determination
-  GroupBounds := AGroupNode.GetVisualBoundingBox(FViewportRect);
-  if (GroupBounds.Right <= GroupBounds.Left) or (GroupBounds.Bottom <= GroupBounds.Top) then
-  begin
-    // Fallback for empty or degenerate group bounding boxes;
-    // If GetObjectBoundingBox returns empty/inverted bounds,
-    // we fall back to the target canvas/viewport dimensions,
-    // ensuring offscreen surfaces are allocated properly
-    // rather than disappearing.
-    // See identical logic in TSvgRenderer.RenderNode & TSvgRenderer.RenderFilter
-    TargetWorldBounds := FloatRect(0, 0, ATarget.Width, ATarget.Height);
-  end else
-  begin
-    Points[0] := FTransformation.Transform(FloatPoint(GroupBounds.Left, GroupBounds.Top));
-    Points[1] := FTransformation.Transform(FloatPoint(GroupBounds.Right, GroupBounds.Top));
-    Points[2] := FTransformation.Transform(FloatPoint(GroupBounds.Right, GroupBounds.Bottom));
-    Points[3] := FTransformation.Transform(FloatPoint(GroupBounds.Left, GroupBounds.Bottom));
-
-    TargetWorldBounds := FloatRect(Points[0].X, Points[0].Y, Points[0].X, Points[0].Y);
-    for k := 1 to 3 do
-    begin
-      if (Points[k].X < TargetWorldBounds.Left) then
-        TargetWorldBounds.Left := Points[k].X;
-      if (Points[k].X > TargetWorldBounds.Right) then
-        TargetWorldBounds.Right := Points[k].X;
-      if (Points[k].Y < TargetWorldBounds.Top) then
-        TargetWorldBounds.Top := Points[k].Y;
-      if (Points[k].Y > TargetWorldBounds.Bottom) then
-        TargetWorldBounds.Bottom := Points[k].Y;
-    end;
-  end;
-
-  // Intersect TargetWorldBounds with ATarget.ClipRect so offscreen surface allocations
-  // remain bounded strictly to the visible target viewport instead of allocating huge 
-  // buffers when zoomed in.
-  UnclippedWorldBounds := TargetWorldBounds;
-  if not GR32.IntersectRect(TargetWorldBounds, TargetWorldBounds, FloatRect(ATarget.ClipRect)) then
-    exit;
-
-  GroupRoi := MakeRect(TargetWorldBounds, rrOutside);
-
-  // Acquire reusable offscreen surface sized strictly to the calculated ROI
-  OffscreenBmp := GetOffscreenBitmap(GroupRoi.Width, GroupRoi.Height, True);
-  try
-    // Translate matrix to ROI coordinate space
-    FTransformation.Push;
-    Inc(FOffscreenOffset.X, GroupRoi.Left);
-    Inc(FOffscreenOffset.Y, GroupRoi.Top);
-    try
-      FTransformation.Translate(-GroupRoi.Left, -GroupRoi.Top);
-
-      RenderChildren(OffscreenBmp);
-    finally
-      Dec(FOffscreenOffset.X, GroupRoi.Left);
-      Dec(FOffscreenOffset.Y, GroupRoi.Top);
-      FTransformation.Pop;
-    end;
-
-    // Apply ClipPath and Alpha Mask in ROI coordinate space
-    if (AGroupNode.ResolvedClipPath <> nil) or ((not IsRenderingClipPath) and (AGroupNode.ResolvedMask <> nil)) then
-    begin
-      MaskObjectBounds := AGroupNode.GetObjectBoundingBox(FViewportRect);
-      if MaskObjectBounds.IsEmpty then
-        MaskObjectBounds := GroupBounds;
-
-      if (AGroupNode.ResolvedClipPath <> nil) then
-        ApplyClipPathNode(OffscreenBmp, AGroupNode.ResolvedClipPath, MaskObjectBounds, GroupRoi);
-
-      if (not IsRenderingClipPath) and (AGroupNode.ResolvedMask <> nil) then
-        ApplyMaskNode(OffscreenBmp, AGroupNode.ResolvedMask, MaskObjectBounds, UnclippedWorldBounds, GroupRoi);
-    end;
-
-    // Apply Group Opacity (bypassed inside clipPath)
-    if (not IsRenderingClipPath) and (AGroupNode.Opacity < 1.0) then
-      ApplyOpacity(OffscreenBmp, AGroupNode.Opacity);
-
-    if IsRenderingClipPath then
-      EffectiveBlendMode := bmNormal
-    else
-      EffectiveBlendMode := AGroupNode.MixBlendMode;
-
-    // Blend ROI offscreen surface onto target canvas at group ROI origin
-    BlendOffscreenSurface(ATarget, OffscreenBmp, EffectiveBlendMode, GroupRoi.Left, GroupRoi.Top);
-
-  finally
-    ReleaseOffscreenBitmap(OffscreenBmp);
-  end;
+  RenderChildren(ATarget);
 end;
 
 procedure TSvgRenderer.VerticalBlur32(ASource, ADest: TCustomBitmap32; ARadius: TFloat);
@@ -3330,7 +3818,7 @@ begin
   BlurMarginLocal := 0.0;
 
   // 1. Exclude elements with clip-path or mask to avoid altering post-filter transform semantics.
-  if (ANode.ResolvedClipPath <> nil) or (ANode.ResolvedMask <> nil) then
+  if (ANode.HasClipPath) or (ANode.ResolvedMask <> nil) then
     Exit;
 
   // 2. Transform must be a similarity transform (uniform scale + rotation/reflection + translation,
@@ -4077,7 +4565,7 @@ begin
       //    clipped to the filter region rect per W3C SVG 1.1 Specification §15.5.
       if (FilterContext.CurrentSurface.Bitmap <> FilterContext.SourceGraphic.Bitmap) then
       begin
-        if (ANode.ResolvedClipPath <> nil) or (ANode.ResolvedMask <> nil) or (ANode.Opacity < 1.0) then
+        if (ANode.HasClipPath) or (ANode.ResolvedMask <> nil) or (ANode.Opacity < 1.0) then
         begin
           FTransformation.Push;
           try
@@ -4104,8 +4592,8 @@ begin
             // "Note that 'clip-path', 'mask' and 'opacity' apply to the target element AFTER 'filter' is applied."
             // Apply target element clip-path, mask, and opacity directly onto the filtered result surface
             // before compositing onto the target canvas.
-            if (ANode.ResolvedClipPath <> nil) then
-              ApplyClipPathNode(FilterContext.CurrentSurface.Bitmap, ANode.ResolvedClipPath, NodeBounds, FilterContext.ROI, False);
+            if (ANode.HasClipPath) then
+              ApplyClipPath(FilterContext.CurrentSurface.Bitmap, ANode, NodeBounds, FilterContext.ROI, False);
 
             if (ANode.ResolvedMask <> nil) then
               ApplyMaskNode(FilterContext.CurrentSurface.Bitmap, ANode.ResolvedMask, NodeBounds, TargetWorldBounds, FilterContext.ROI);
@@ -4982,7 +5470,11 @@ procedure TSvgRenderer.RenderTextPathData(ATarget: TCustomBitmap32; const APathP
   function GetAccumulatedTextOpacity(Node: TSvgNode): Single;
   begin
     Result := 1.0;
-    while (Node <> nil) and (Node is TSvgTextPositioningNode) do
+    // Root text elements (IsTextRoot = True) apply element-level opacity via
+    // RenderNode / RenderTextNode / RenderFilter, so only accumulate opacity
+    // from descendant text spans (<tspan>, <textPath>).
+    while (Node <> nil) and (Node is TSvgTextPositioningNode) and
+      (not TSvgTextPositioningNode(Node).IsTextRoot) do
     begin
       Result := Result * Node.Opacity;
       Node := Node.Parent;
@@ -5021,6 +5513,17 @@ var
 begin
   if (Length(APathPoints) = 0) or (ATarget = nil) then
     Exit;
+
+  if IsRenderingClipPath then
+  begin
+    // Per W3C SVG 1.1 Specification §14.3.5 ("Clipping paths"):
+    // The raw glyph fill geometry of a <text> child inside <clipPath> is used
+    // at 100% alpha (clWhite32), ignoring presentation properties such as
+    // 'fill', 'fill-opacity', 'stroke', 'stroke-width', and 'opacity'.
+    TransformedPts := GetTransformedPoints(APathPoints);
+    RenderPolyPolygon(ATarget, nil, 1.0, TSvgColor.Create(clWhite32), TransformedPts, ANode.Fill.FillRule);
+    Exit;
+  end;
 
   AccumulatedOpacity := GetAccumulatedTextOpacity(ANode);
   FillOpacity := ANode.Fill.Opacity * AccumulatedOpacity;
@@ -5244,6 +5747,193 @@ type
     FontStyle: TFontStyles;
     UseFontKerning: Boolean;
     ExplicitKerningPx: Single;
+  end;
+  TCollectedGlyph = record
+    Node: TSvgNode;
+    Points: TArrayOfArrayOfFloatPoint;
+  end;
+  TCollectedGlyphArray = TArray<TCollectedGlyph>;
+  TTextDecorationMetrics = record
+    UnderlineTop, UnderlineBottom: Single;
+    OverlineTop, OverlineBottom: Single;
+    LineThroughTop, LineThroughBottom: Single;
+  end;
+  TTextDecorationRun = record
+    StartX: Single;
+    EndX: Single;
+    BaselineY: Single;
+    HasTransform: Boolean;
+    Transform: TFloatMatrix;
+  end;
+  TTextDecorationRunArray = TArray<TTextDecorationRun>;
+
+var
+  CollectForOffscreen: Boolean;
+  CollectedGlyphs: TCollectedGlyphArray;
+  CollectedCount: Integer;
+  HasBounds: Boolean;
+  ObjectBounds, VisualBounds: TFloatRect;
+  MaxNonScalingStroke: Single;
+
+  procedure UnionBounds(var ADest: TFloatRect; const ASrc: TFloatRect);
+  begin
+    if (ASrc.Left < ADest.Left) then ADest.Left := ASrc.Left;
+    if (ASrc.Top < ADest.Top) then ADest.Top := ASrc.Top;
+    if (ASrc.Right > ADest.Right) then ADest.Right := ASrc.Right;
+    if (ASrc.Bottom > ADest.Bottom) then ADest.Bottom := ASrc.Bottom;
+  end;
+
+  procedure EmitTextPathData(const APathPoints: TArrayOfArrayOfFloatPoint; ANode: TSvgNode);
+  var
+    UserPts: TArrayOfArrayOfFloatPoint;
+    GlyphBounds: TFloatRect;
+    StrokeWidth, HalfStroke: Single;
+    i: Integer;
+  begin
+    if (Length(APathPoints) = 0) then
+      Exit;
+
+    if (not CollectForOffscreen) then
+    begin
+      RenderTextPathData(ATarget, APathPoints, ANode);
+      Exit;
+    end;
+
+    // During offscreen collection, FTransformation starts at IdentityMatrix so
+    // non-rotated / non-textPath glyphs are already in ATextNode's local user
+    // space and can be copied directly without per-vertex matrix multiplication.
+    if IsIdentityMatrix(FTransformation.Matrix) then
+    begin
+      SetLength(UserPts, Length(APathPoints));
+      for i := 0 to High(APathPoints) do
+        UserPts[i] := Copy(APathPoints[i]);
+    end else
+      UserPts := GetTransformedPoints(APathPoints);
+    if (Length(UserPts) = 0) then
+      Exit;
+
+    if (CollectedCount >= Length(CollectedGlyphs)) then
+      SetLength(CollectedGlyphs, Max(16, Length(CollectedGlyphs) * 2));
+    CollectedGlyphs[CollectedCount].Node := ANode;
+    CollectedGlyphs[CollectedCount].Points := UserPts;
+    Inc(CollectedCount);
+
+    GlyphBounds := PolyPolygonBounds(UserPts);
+    if (not HasBounds) then
+    begin
+      ObjectBounds := GlyphBounds;
+      VisualBounds := GlyphBounds;
+      HasBounds := True;
+    end else
+    begin
+      UnionBounds(ObjectBounds, GlyphBounds);
+      UnionBounds(VisualBounds, GlyphBounds);
+    end;
+
+    if (not IsRenderingClipPath) then
+    begin
+      StrokeWidth := ANode.GetSizePx(ANode.Stroke.Width, FViewportRect.Width);
+      if (StrokeWidth > 0) and
+         ((ANode.Stroke.ResolvedPaintServer <> nil) or ANode.Stroke.Color.IsVisible or
+          ANode.Stroke.ContextFill or ANode.Stroke.ContextStroke) then
+      begin
+        HalfStroke := (StrokeWidth * 0.5) * Max(1.0, ANode.Stroke.MiterLimit);
+        if (ANode.VectorEffect = veNonScalingStroke) then
+        begin
+          if (HalfStroke > MaxNonScalingStroke) then
+            MaxNonScalingStroke := HalfStroke;
+        end else
+        begin
+          GR32.InflateRect(GlyphBounds, HalfStroke, HalfStroke);
+          UnionBounds(VisualBounds, GlyphBounds);
+        end;
+      end;
+    end;
+  end;
+
+  function ComputeDecorationMetrics(const AMetrics: TFontFaceMetrics32; AHasMetrics: Boolean; AFontSizePx: Integer): TTextDecorationMetrics;
+  var
+    FallbackThickness, UnderlineThickness, StrikeoutThickness: Single;
+  begin
+    FallbackThickness := Max(1.0, AFontSizePx / 15.0);
+
+    // Underline: OpenType post.underlinePosition is signed (negative = below baseline);
+    // centered vertically on -UnderlinePosition (matching SVG/resvg convention)
+    if AHasMetrics and (AMetrics.UnderlineThickness > 0) then
+    begin
+      UnderlineThickness := AMetrics.UnderlineThickness;
+      Result.UnderlineTop := -AMetrics.UnderlinePosition - UnderlineThickness * 0.5;
+    end else
+    begin
+      UnderlineThickness := FallbackThickness;
+      Result.UnderlineTop := AFontSizePx * 0.1 - UnderlineThickness * 0.5;
+    end;
+    Result.UnderlineBottom := Result.UnderlineTop + UnderlineThickness;
+
+    // Overline: top of ascent, inset by underline thickness so it sits inside the em-box
+    if AHasMetrics then
+      Result.OverlineTop := -AMetrics.Ascent + UnderlineThickness
+    else
+      Result.OverlineTop := -AFontSizePx * 0.8 + UnderlineThickness;
+    Result.OverlineBottom := Result.OverlineTop + UnderlineThickness;
+
+    // Line-through: OpenType OS/2 yStrikeoutPosition is signed (positive = above baseline)
+    if AHasMetrics and (AMetrics.StrikeoutThickness > 0) then
+    begin
+      StrikeoutThickness := AMetrics.StrikeoutThickness;
+      Result.LineThroughTop := -AMetrics.StrikeoutPosition;
+    end else
+    begin
+      StrikeoutThickness := FallbackThickness;
+      if AHasMetrics then
+        Result.LineThroughTop := -AMetrics.Ascent * 0.35 - StrikeoutThickness * 0.5
+      else
+        Result.LineThroughTop := -AFontSizePx * 0.3;
+    end;
+    Result.LineThroughBottom := Result.LineThroughTop + StrikeoutThickness;
+  end;
+
+  function MakeDecorationRect(ALeft, ATop, ARight, ABottom: Single): TArrayOfArrayOfFloatPoint;
+  begin
+    if (ARight <= ALeft) or (ABottom <= ATop) then
+      Exit(nil);
+    SetLength(Result, 1);
+    SetLength(Result[0], 4);
+    Result[0][0] := FloatPoint(ALeft, ATop);
+    Result[0][1] := FloatPoint(ARight, ATop);
+    Result[0][2] := FloatPoint(ARight, ABottom);
+    Result[0][3] := FloatPoint(ALeft, ABottom);
+  end;
+
+  procedure EmitDecorationRuns(const ARuns: TTextDecorationRunArray; ARunCount: Integer;
+    ARelTop, ARelBottom: Single; AStyler: TSvgNode);
+  var
+    i: Integer;
+    RectPoly: TArrayOfArrayOfFloatPoint;
+  begin
+    if (AStyler = nil) or (ARunCount = 0) then
+      Exit;
+
+    for i := 0 to ARunCount - 1 do
+    begin
+      RectPoly := MakeDecorationRect(
+        ARuns[i].StartX, ARuns[i].BaselineY + ARelTop,
+        ARuns[i].EndX,   ARuns[i].BaselineY + ARelBottom);
+      if (Length(RectPoly) = 0) then
+        Continue;
+
+      if ARuns[i].HasTransform then
+      begin
+        FTransformation.Push;
+        try
+          ApplyMatrix(ARuns[i].Transform);
+          EmitTextPathData(RectPoly, AStyler);
+        finally
+          FTransformation.Pop;
+        end;
+      end else
+        EmitTextPathData(RectPoly, AStyler);
+    end;
   end;
 
   procedure ComputeTextLengthAdjust(
@@ -5493,6 +6183,11 @@ type
     ChildNaturalWidth: Single;
     ChildCharCount: Integer;
     MeasureLastGlyph: TLastGlyphState;
+    HasFontMetrics: Boolean;
+    UnderlineStyler, OverlineStyler, LineThroughStyler: TSvgNode;
+    HasDecorations: Boolean;
+    DecoMetrics: TTextDecorationMetrics;
+    DecoRect: TArrayOfArrayOfFloatPoint;
   begin
     if (CurrentNode = nil) or CurrentNode.IsDisplayNone then
       Exit;
@@ -5541,7 +6236,8 @@ type
         TextLayout.AlignmentHorizontal := TextAlignHorLeft;
         TextLayout.AlignmentVertical := TextAlignVerTop;
 
-        if Canvas.GetFontFaceMetrics(TextLayout, FontFaceMetrics) then
+        HasFontMetrics := Canvas.GetFontFaceMetrics(TextLayout, FontFaceMetrics);
+        if HasFontMetrics then
         begin
           DrawY := -FontFaceMetrics.Ascent;
           if (FontFaceMetrics.EMSpaceWidth > 0) then
@@ -5552,6 +6248,22 @@ type
         begin
           DrawY := 0;
           DefaultAdvance := FontSizePx * 0.5;
+        end;
+
+        if CurrentNode.Visible and (not IsRenderingClipPath) then
+        begin
+          UnderlineStyler := CurrentNode.GetTextDecorationStyler(tdUnderline, ATextNode);
+          OverlineStyler := CurrentNode.GetTextDecorationStyler(tdOverline, ATextNode);
+          LineThroughStyler := CurrentNode.GetTextDecorationStyler(tdLineThrough, ATextNode);
+          HasDecorations := (UnderlineStyler <> nil) or (OverlineStyler <> nil) or (LineThroughStyler <> nil);
+          if HasDecorations then
+            DecoMetrics := ComputeDecorationMetrics(FontFaceMetrics, HasFontMetrics, FontSizePx);
+        end else
+        begin
+          UnderlineStyler := nil;
+          OverlineStyler := nil;
+          LineThroughStyler := nil;
+          HasDecorations := False;
         end;
 
         Canvas.GetGlyphMetrics(Text, GlyphMetrics);
@@ -5602,7 +6314,7 @@ type
           else
             CharWidth := NaturalCharWidth;
 
-          if (Text[i+1] <> ' ') and CurrentNode.Visible and (GetPointAndTangentAtDistance(PathPts, CurrentDistance + CharWidth * 0.5, Point, TangAngle)) then
+          if ((Text[i+1] <> ' ') or HasDecorations) and CurrentNode.Visible and (GetPointAndTangentAtDistance(PathPts, CurrentDistance + CharWidth * 0.5, Point, TangAngle)) then
           begin
             BaseX := Point.X;
             BaseY := Point.Y;
@@ -5625,18 +6337,47 @@ type
             FTransformation.Push;
             try
               ApplyMatrix(RotationMat.Matrix);
-              Canvas.Clear;
-              Canvas.BeginUpdate;
 
-              // Vectorize a single glyph...
-              Canvas.RenderText(-NaturalCharWidth * 0.5, DrawY, Text[i+1], TextLayout);
+              // Paint order (SVG 1.1 §10.10): underline, overline, glyph, line-through
+              if (UnderlineStyler <> nil) then
+              begin
+                DecoRect := MakeDecorationRect(-NaturalCharWidth * 0.5, DecoMetrics.UnderlineTop,
+                  NaturalCharWidth * 0.5, DecoMetrics.UnderlineBottom);
+                if (Length(DecoRect) > 0) then
+                  EmitTextPathData(DecoRect, UnderlineStyler);
+              end;
 
-              // ...and rasterize it
-              if (Canvas.Path <> nil) then
-                RenderTextPathData(ATarget, Canvas.Path, CurrentNode);
+              if (OverlineStyler <> nil) then
+              begin
+                DecoRect := MakeDecorationRect(-NaturalCharWidth * 0.5, DecoMetrics.OverlineTop,
+                  NaturalCharWidth * 0.5, DecoMetrics.OverlineBottom);
+                if (Length(DecoRect) > 0) then
+                  EmitTextPathData(DecoRect, OverlineStyler);
+              end;
 
-              Canvas.Clear;
-              Canvas.EndUpdate;
+              if (Text[i+1] <> ' ') then
+              begin
+                Canvas.Clear;
+                Canvas.BeginUpdate;
+
+                // Vectorize a single glyph...
+                Canvas.RenderText(-NaturalCharWidth * 0.5, DrawY, Text[i+1], TextLayout);
+
+                // ...and rasterize it
+                if (Canvas.Path <> nil) then
+                  EmitTextPathData(Canvas.Path, CurrentNode);
+
+                Canvas.Clear;
+                Canvas.EndUpdate;
+              end;
+
+              if (LineThroughStyler <> nil) then
+              begin
+                DecoRect := MakeDecorationRect(-NaturalCharWidth * 0.5, DecoMetrics.LineThroughTop,
+                  NaturalCharWidth * 0.5, DecoMetrics.LineThroughBottom);
+                if (Length(DecoRect) > 0) then
+                  EmitTextPathData(DecoRect, LineThroughStyler);
+              end;
             finally
               FTransformation.Pop;
             end;
@@ -5656,7 +6397,7 @@ type
 
       for Child in CurrentNode.Children do
       begin
-        if Child is TSvgTextPositioningNode then
+        if (Child is TSvgTextPositioningNode) then
           RenderTextPathSubtree(Canvas, ParentNode, TSvgTextPositioningNode(Child), PathPts, ActiveDy, TotalLen, CurrentDistance, NodeExtraSpacing, NodeScaleFactor, NodeLengthAdjust, LastGlyph);
       end;
     finally
@@ -5780,6 +6521,17 @@ type
     ActiveExtraSpacing, ActiveScaleFactor: Single;
     ActiveLengthAdjust: TSvgLengthAdjust;
     MeasureLastGlyph: TLastGlyphState;
+    HasFontMetrics: Boolean;
+    AscentOffset: Single;
+    UnderlineStyler, OverlineStyler, LineThroughStyler: TSvgNode;
+    HasDecorations: Boolean;
+    DecoMetrics: TTextDecorationMetrics;
+    DecoRuns: TTextDecorationRunArray;
+    DecoRunCount: Integer;
+    SimPoint: TFloatPoint;
+    SimRotation, SimDx, SimDy, SimNaturalWidth, SimCharWidth, SimBaselineY: Single;
+    SimMat: TFloatMatrixHelper;
+    CanMergeRun: Boolean;
   begin
     if (ANode = nil) or ANode.IsDisplayNone then
       Exit;
@@ -5795,12 +6547,17 @@ type
       if HasNodeTransform then
         ApplyMatrix(ANode.Transform);
 
+      Text := string(ANode.TextContent);
+
       if ANode.HasX then
       begin
         Cursor.X := ANode.GetSizePx(ANode.X, FViewportRect.Width);
         LastGlyph.Valid := False;
       end;
-      if ANode.HasDx then
+      // When Text is non-empty, DxArray[0] / DyArray[0] are applied per-character
+      // in the glyph loop below; only shift Cursor here for container nodes
+      // without direct text content (e.g. <text dy="..."><tspan>...</tspan></text>).
+      if (Text = '') and ANode.HasDx then
         Cursor.X := Cursor.X + ANode.GetSizePx(ANode.Dx, FViewportRect.Width);
 
       if ANode.HasY then
@@ -5808,7 +6565,7 @@ type
         Cursor.Y := ANode.GetSizePx(ANode.Y, FViewportRect.Height);
         LastGlyph.Valid := False;
       end;
-      if ANode.HasDy then
+      if (Text = '') and ANode.HasDy then
         Cursor.Y := Cursor.Y + ANode.GetSizePx(ANode.Dy, FViewportRect.Height);
 
       // Compute local textLength and lengthAdjust parameters if specified on ANode
@@ -5830,7 +6587,6 @@ type
         EffectiveTextWidth := 0.0;
       end;
 
-      Text := string(ANode.TextContent);
       if (Text <> '') then
       begin
         FontSizePx := Round(ANode.GetFontSizePx);
@@ -5848,15 +6604,18 @@ type
         TextLayout.AlignmentHorizontal := TextAlignHorLeft;
         TextLayout.AlignmentVertical := TextAlignVerTop;
 
-        if Canvas.GetFontFaceMetrics(TextLayout, FontFaceMetrics) then
+        HasFontMetrics := Canvas.GetFontFaceMetrics(TextLayout, FontFaceMetrics);
+        if HasFontMetrics then
         begin
-          DrawPoint.Y := Cursor.Y - FontFaceMetrics.Ascent;
+          AscentOffset := FontFaceMetrics.Ascent;
+          DrawPoint.Y := Cursor.Y - AscentOffset;
           if (FontFaceMetrics.EMSpaceWidth > 0) then
             DefaultAdvance := FontFaceMetrics.EMSpaceWidth
           else
             DefaultAdvance := FontSizePx * 0.5;
         end else
         begin
+          AscentOffset := 0.0;
           DrawPoint.Y := Cursor.Y;
           DefaultAdvance := FontSizePx * 0.5;
         end;
@@ -5906,6 +6665,110 @@ type
           DrawPoint.X := Cursor.X;
         end;
 
+        // Resolve text-decoration stylers and build decoration runs (SVG 1.1 §10.10)
+        DecoRuns := nil;
+        DecoRunCount := 0;
+        HasDecorations := False;
+        UnderlineStyler := nil;
+        OverlineStyler := nil;
+        LineThroughStyler := nil;
+        if ANode.Visible and (not IsRenderingClipPath) then
+        begin
+          UnderlineStyler := ANode.GetTextDecorationStyler(tdUnderline, ATextNode);
+          OverlineStyler := ANode.GetTextDecorationStyler(tdOverline, ATextNode);
+          LineThroughStyler := ANode.GetTextDecorationStyler(tdLineThrough, ATextNode);
+          HasDecorations := (UnderlineStyler <> nil) or (OverlineStyler <> nil) or (LineThroughStyler <> nil);
+        end;
+
+        if HasDecorations then
+        begin
+          DecoMetrics := ComputeDecorationMetrics(FontFaceMetrics, HasFontMetrics, FontSizePx);
+          SetLength(DecoRuns, Length(Text));
+          SimPoint := DrawPoint;
+          SimRotation := 0.0;
+
+          for i := 0 to Length(Text) - 1 do
+          begin
+            SimDx := 0.0;
+            if (ANode.HasDx) and (i <= High(ANode.DxArray)) then
+            begin
+              SimDx := ANode.GetSizePx(ANode.DxArray[i], FViewportRect.Width);
+              if (ActiveLengthAdjust = laSpacingAndGlyphs) then
+                SimDx := SimDx * ActiveScaleFactor;
+              SimPoint.X := SimPoint.X + SimDx;
+            end;
+
+            SimDy := 0.0;
+            if (ANode.HasDy) and (i <= High(ANode.DyArray)) then
+            begin
+              SimDy := ANode.GetSizePx(ANode.DyArray[i], FViewportRect.Height);
+              SimPoint.Y := SimPoint.Y + SimDy;
+            end;
+
+            if (i <= High(ANode.Rotate)) then
+              SimRotation := ANode.Rotate[i];
+
+            if (i <= High(GlyphMetrics)) and GlyphMetrics[i].Valid then
+              SimNaturalWidth := GlyphMetrics[i].AdvanceX + LetterSpacing
+            else
+              SimNaturalWidth := DefaultAdvance + LetterSpacing;
+
+            if (HasKerning) and (i <= High(GlyphKerning)) then
+              SimNaturalWidth := SimNaturalWidth + GlyphKerning[i];
+
+            if (ActiveLengthAdjust = laSpacingAndGlyphs) then
+              SimCharWidth := SimNaturalWidth * ActiveScaleFactor
+            else
+              SimCharWidth := SimNaturalWidth;
+
+            SimBaselineY := SimPoint.Y + AscentOffset;
+
+            CanMergeRun := (DecoRunCount > 0) and
+                           (SimRotation = 0.0) and
+                           (not DecoRuns[DecoRunCount - 1].HasTransform) and
+                           (SimDy = 0.0) and
+                           ((i = 0) or (SimDx = 0.0)) and
+                           (Abs(DecoRuns[DecoRunCount - 1].BaselineY - SimBaselineY) < 1e-4);
+
+            if CanMergeRun then
+              DecoRuns[DecoRunCount - 1].EndX := SimPoint.X + SimCharWidth
+            else
+            begin
+              DecoRuns[DecoRunCount].StartX := SimPoint.X;
+              DecoRuns[DecoRunCount].BaselineY := SimBaselineY;
+              if SimRotation <> 0.0 then
+              begin
+                SimMat.Matrix := IdentityMatrix;
+                if (ActiveLengthAdjust = laSpacingAndGlyphs) and (ActiveScaleFactor <> 1.0) then
+                begin
+                  SimMat.Translate(-SimPoint.X, -SimBaselineY);
+                  SimMat.Scale(ActiveScaleFactor, 1.0);
+                  SimMat.Rotate(SimRotation);
+                  SimMat.Translate(SimPoint.X, SimBaselineY);
+                  DecoRuns[DecoRunCount].EndX := SimPoint.X + SimNaturalWidth;
+                end else
+                begin
+                  SimMat.Rotate(SimPoint.X, SimBaselineY, SimRotation);
+                  DecoRuns[DecoRunCount].EndX := SimPoint.X + SimCharWidth;
+                end;
+                DecoRuns[DecoRunCount].HasTransform := True;
+                DecoRuns[DecoRunCount].Transform := SimMat.Matrix;
+              end else
+              begin
+                DecoRuns[DecoRunCount].EndX := SimPoint.X + SimCharWidth;
+                DecoRuns[DecoRunCount].HasTransform := False;
+              end;
+              Inc(DecoRunCount);
+            end;
+
+            SimPoint.X := SimPoint.X + SimCharWidth + ActiveExtraSpacing;
+          end;
+
+          // Paint order (SVG 1.1 §10.10): underline, overline, then glyphs
+          EmitDecorationRuns(DecoRuns, DecoRunCount, DecoMetrics.UnderlineTop, DecoMetrics.UnderlineBottom, UnderlineStyler);
+          EmitDecorationRuns(DecoRuns, DecoRunCount, DecoMetrics.OverlineTop, DecoMetrics.OverlineBottom, OverlineStyler);
+        end;
+
         CharacterRotationAngle := 0.0;
 
         for i := 0 to Length(Text)-1 do
@@ -5948,14 +6811,14 @@ type
 
             if (ActiveLengthAdjust = laSpacingAndGlyphs) and (ActiveScaleFactor <> 1.0) then
             begin
-              TransformMat.Translate(-DrawPoint.X, -DrawPoint.Y);
+              TransformMat.Translate(-DrawPoint.X, -(DrawPoint.Y + AscentOffset));
               TransformMat.Scale(ActiveScaleFactor, 1.0);
               if CharacterRotationAngle <> 0 then
                 TransformMat.Rotate(CharacterRotationAngle);
-              TransformMat.Translate(DrawPoint.X, DrawPoint.Y);
+              TransformMat.Translate(DrawPoint.X, DrawPoint.Y + AscentOffset);
             end else
             if CharacterRotationAngle <> 0 then
-              TransformMat.Rotate(DrawPoint.X, DrawPoint.Y, CharacterRotationAngle);
+              TransformMat.Rotate(DrawPoint.X, DrawPoint.Y + AscentOffset, CharacterRotationAngle);
 
             FTransformation.Push;
             try
@@ -5972,11 +6835,7 @@ type
 
               // ...and rasterize it
               if (Canvas.Path <> nil) then
-                RenderTextPathData(ATarget, Canvas.Path, ANode);
-
-              // TODO: Implement 'text-decoration' support for text glyphs/spans (ANode.TextDecoration).
-              // Underline, overline, and line-through lines should be constructed and rendered
-              // based on baseline ascent, font metrics, and text span extents.
+                EmitTextPathData(Canvas.Path, ANode);
 
               Canvas.Clear;
               Canvas.EndUpdate;
@@ -5988,7 +6847,12 @@ type
           DrawPoint.X := DrawPoint.X + CharWidth + ActiveExtraSpacing;
         end;
 
+        // Paint order (SVG 1.1 §10.10): line-through is rendered on top of glyphs
+        if HasDecorations then
+          EmitDecorationRuns(DecoRuns, DecoRunCount, DecoMetrics.LineThroughTop, DecoMetrics.LineThroughBottom, LineThroughStyler);
+
         Cursor.X := DrawPoint.X;
+        Cursor.Y := DrawPoint.Y + AscentOffset;
 
         LastGlyph.Valid := True;
         LastGlyph.LastChar := Text[Length(Text)];
@@ -6028,6 +6892,12 @@ var
   BitmapWithFont: TCustomBitmap32;
   Cursor: TFloatPoint;
   LastGlyph: TLastGlyphState;
+  NeedsOffscreen: Boolean;
+  EffectiveBlendMode: TSvgBlendMode;
+  TargetWorldBounds, UnclippedWorldBounds: TFloatRect;
+  NodeRoi: TRect;
+  OffscreenBmp: TCustomBitmap32;
+  GlyphIdx: Integer;
 begin
   // RenderTextNode decomposes <text> and <tspan> elements into vector path outlines using TCanvas32.
   // It applies font properties, measures text width for text-anchor alignment, updates cursor positions,
@@ -6041,6 +6911,14 @@ begin
 
   if (not FCanRasterizeText) then
     exit;
+
+  NeedsOffscreen := NeedsOffscreenSurface(ATextNode, EffectiveBlendMode);
+
+  CollectForOffscreen := NeedsOffscreen;
+  CollectedGlyphs := nil;
+  CollectedCount := 0;
+  HasBounds := False;
+  MaxNonScalingStroke := 0.0;
 
   // We can't be sure that the FTarget bitmap has a backend that supports
   // the Font property and the ATarget bitmap is most likely an off-screen
@@ -6073,7 +6951,17 @@ begin
 
       Canvas.BeginLockUpdate;
 
-      ProcessTextPositioningNode(ATextNode, Canvas, Cursor, LastGlyph);
+      if CollectForOffscreen then
+      begin
+        FTransformation.Push;
+        try
+          FTransformation.Clear(IdentityMatrix);
+          ProcessTextPositioningNode(ATextNode, Canvas, Cursor, LastGlyph);
+        finally
+          FTransformation.Pop;
+        end;
+      end else
+        ProcessTextPositioningNode(ATextNode, Canvas, Cursor, LastGlyph);
 
       Canvas.EndLockUpdate;
       Canvas.Clear;
@@ -6082,6 +6970,43 @@ begin
     end;
   finally
     TempBitmap.Free;
+  end;
+
+  if (not NeedsOffscreen) or (CollectedCount = 0) or (not HasBounds) then
+    Exit;
+
+  // Compute exact world-space ROI from the collected glyph outlines so offscreen
+  // compositing and objectBoundingBox clip-paths/masks use true font geometry
+  // rather than the parser's heuristic bounding box estimate.
+  TargetWorldBounds := FTransformation.GetTransformedBounds(VisualBounds);
+  if MaxNonScalingStroke > 0 then
+    GR32.InflateRect(TargetWorldBounds, MaxNonScalingStroke, MaxNonScalingStroke);
+
+  UnclippedWorldBounds := TargetWorldBounds;
+  if not GR32.IntersectRect(TargetWorldBounds, TargetWorldBounds, FloatRect(ATarget.ClipRect)) then
+    Exit;
+
+  NodeRoi := MakeRect(TargetWorldBounds, rrOutside);
+
+  OffscreenBmp := GetOffscreenBitmap(NodeRoi.Width, NodeRoi.Height, True);
+  try
+    Inc(FOffscreenOffset.X, NodeRoi.Left);
+    Inc(FOffscreenOffset.Y, NodeRoi.Top);
+    FTransformation.Push;
+    try
+      FTransformation.Translate(-NodeRoi.Left, -NodeRoi.Top);
+
+      for GlyphIdx := 0 to CollectedCount - 1 do
+        RenderTextPathData(OffscreenBmp, CollectedGlyphs[GlyphIdx].Points, CollectedGlyphs[GlyphIdx].Node);
+    finally
+      Dec(FOffscreenOffset.X, NodeRoi.Left);
+      Dec(FOffscreenOffset.Y, NodeRoi.Top);
+      FTransformation.Pop;
+    end;
+
+    CompositeOffscreenSurface(ATarget, OffscreenBmp, ATextNode, ObjectBounds, UnclippedWorldBounds, NodeRoi, EffectiveBlendMode);
+  finally
+    ReleaseOffscreenBitmap(OffscreenBmp);
   end;
 end;
 
@@ -6122,9 +7047,7 @@ var
   NodeBounds, MaskObjectBounds: TFloatRect;
   TargetWorldBounds, UnclippedWorldBounds: TFloatRect;
   NodeRoi: TRect;
-  Points: array[0..3] of TFloatPoint;
   i: Integer;
-  NeedsOffscreen: Boolean;
   SaveCombineMode, CombineMode: TCombineMode;
   SaveTarget: TCustomBitmap32;
 begin
@@ -6188,21 +7111,11 @@ begin
       Exit;
     end;
 
-    EffectiveBlendMode := GetEffectiveMixBlendMode(ANode);
-
-    // Non-group renderable nodes need offscreen surface if they have ClipPath,
-    // Mask, Opacity < 1, or Non-normal blend mode.
-    // Per W3C SVG 1.1 §14.3.5, offscreen opacity/mask/clip surface allocation
-    // is bypassed inside a <clipPath>.
-    // Per W3C SVG 1.1 §15.2, bypass offscreen surface creation for the node being filtered when generating SourceGraphic
-    if (ANode = FFilteredNode) then
-      NeedsOffscreen := False
-    else
-      NeedsOffscreen := (not IsRenderingClipPath) and (not (ANode is TSvgCustomGroupNode)) and
-        ((EffectiveBlendMode <> bmNormal) or (ANode.ResolvedClipPath <> nil) or (ANode.ResolvedMask <> nil) or (ANode.Opacity < 1.0));
-
-    // Polygon nodes (TSvgPathNode) handle their own ROI calculation after stroking inside RenderPathNode
-    if NeedsOffscreen and (ATarget <> nil) and (not (ANode is TSvgPathNode)) then
+    // Nodes with HandlesOwnOffscreen = True (e.g. TSvgPathNode, TSvgTextNode)
+    // compute exact geometry-derived ROI and objectBoundingBox bounds inside
+    // their own render routines. All other nodes (groups, images, textArea)
+    // use this unified offscreen compositing path.
+    if (not ANode.HandlesOwnOffscreen) and (ATarget <> nil) and NeedsOffscreenSurface(ANode, EffectiveBlendMode) then
     begin
       FTransformation.Push;
       try
@@ -6212,29 +7125,15 @@ begin
         NodeBounds := ANode.GetVisualBoundingBox(FViewportRect);
         if (NodeBounds.Right <= NodeBounds.Left) or (NodeBounds.Bottom <= NodeBounds.Top) then
         begin
-          // Fallback for empty or degenerate group bounding boxes;
-          // If GetObjectBoundingBox returns empty/inverted bounds,
+          // Fallback for empty or degenerate bounding boxes;
+          // If GetVisualBoundingBox returns empty/inverted bounds,
           // we fall back to the target canvas/viewport dimensions,
           // ensuring offscreen surfaces are allocated properly
           // rather than disappearing.
-          // See identical logic in TSvgRenderer.RenderGroupNode & TSvgRenderer.RenderFilter
+          // See identical logic in TSvgRenderer.RenderFilter
           TargetWorldBounds := FloatRect(0, 0, ATarget.Width, ATarget.Height);
         end else
-        begin
-          Points[0] := FTransformation.Transform(FloatPoint(NodeBounds.Left, NodeBounds.Top));
-          Points[1] := FTransformation.Transform(FloatPoint(NodeBounds.Right, NodeBounds.Top));
-          Points[2] := FTransformation.Transform(FloatPoint(NodeBounds.Right, NodeBounds.Bottom));
-          Points[3] := FTransformation.Transform(FloatPoint(NodeBounds.Left, NodeBounds.Bottom));
-
-          TargetWorldBounds := FloatRect(Points[0].X, Points[0].Y, Points[0].X, Points[0].Y);
-          for i := 1 to 3 do
-          begin
-            if (Points[i].X < TargetWorldBounds.Left) then TargetWorldBounds.Left := Points[i].X;
-            if (Points[i].X > TargetWorldBounds.Right) then TargetWorldBounds.Right := Points[i].X;
-            if (Points[i].Y < TargetWorldBounds.Top) then TargetWorldBounds.Top := Points[i].Y;
-            if (Points[i].Y > TargetWorldBounds.Bottom) then TargetWorldBounds.Bottom := Points[i].Y;
-          end;
-        end;
+          TargetWorldBounds := FTransformation.GetTransformedBounds(NodeBounds);
 
         UnclippedWorldBounds := TargetWorldBounds;
         if not GR32.IntersectRect(TargetWorldBounds, TargetWorldBounds, FloatRect(ATarget.ClipRect)) then
@@ -6257,25 +7156,16 @@ begin
             FTransformation.Pop;
           end;
 
-          // Apply ClipPath and Alpha Mask
-          if (ANode.ResolvedClipPath <> nil) or (ANode.ResolvedMask <> nil) then
+          // Apply ClipPath, Alpha Mask, Opacity, and Blend
+          if (ANode.HasClipPath) or ((not IsRenderingClipPath) and (ANode.ResolvedMask <> nil)) then
           begin
             MaskObjectBounds := ANode.GetObjectBoundingBox(FViewportRect);
             if MaskObjectBounds.IsEmpty then
               MaskObjectBounds := NodeBounds;
+          end else
+            MaskObjectBounds := Default(TFloatRect);
 
-            if (ANode.ResolvedClipPath <> nil) then
-              ApplyClipPathNode(OffscreenBmp, ANode.ResolvedClipPath, MaskObjectBounds, NodeRoi);
-
-            if (ANode.ResolvedMask <> nil) then
-              ApplyMaskNode(OffscreenBmp, ANode.ResolvedMask, MaskObjectBounds, UnclippedWorldBounds, NodeRoi);
-          end;
-
-          // Apply Opacity
-          if (ANode.Opacity < 1.0) then
-            ApplyOpacity(OffscreenBmp, ANode.Opacity);
-
-          BlendOffscreenSurface(ATarget, OffscreenBmp, EffectiveBlendMode, NodeRoi.Left, NodeRoi.Top);
+          CompositeOffscreenSurface(ATarget, OffscreenBmp, ANode, MaskObjectBounds, UnclippedWorldBounds, NodeRoi, EffectiveBlendMode);
         finally
           ReleaseOffscreenBitmap(OffscreenBmp);
         end;

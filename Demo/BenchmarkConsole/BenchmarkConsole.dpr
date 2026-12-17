@@ -29,7 +29,7 @@ program BenchmarkConsole;
 
 {
   Usage:
-    BenchmarkConsole <file.svg | folder> [-loops N] [-size N[,N...]] [-runs N] [-engines list]
+    BenchmarkConsole <file.svg | folder> [-loops N] [-size N[,N...]] [-runs N] [-engines list] [-isolated]
 
     <file.svg | folder>  one SVG file, or a folder: every *.svg in it is used
     -loops N             how many times every file is loaded and drawn (default 50)
@@ -39,6 +39,11 @@ program BenchmarkConsole;
                          step is kept, to reduce the noise of the system (default 3)
     -engines list        comma separated list of the engines to measure, among
                          Image32, Graphics32, Skia, Direct2D, SVGMagic (default: all)
+    -isolated            every engine is measured in a process of its own (the program
+                         starts itself once for every engine), so that an engine cannot
+                         influence the times of the ones measured after it, through the
+                         memory it leaves fragmented or the threads it starts
+                         (suggested by Anders Melander)
 
   For every engine the steps are the ones of the ISVG interface, timed with a
   high resolution timer:
@@ -58,6 +63,7 @@ uses
   System.Types,
   System.UITypes,
   System.IOUtils,
+  System.StrUtils,
   System.Diagnostics,
   System.Generics.Collections,
   Vcl.Graphics,
@@ -87,6 +93,9 @@ var
   GRuns: Integer = 3;
   GSizes: TArray<Integer>;
   GEngineFilter: string = '';
+  GIsolated: Boolean = False;
+  //internal: the process started by -isolated writes only the line of its engine
+  GRowOnly: Boolean = False;
   GSources: TList<string>;
   GFileCount: Integer;
 
@@ -280,12 +289,43 @@ begin
       Inc(I);
       GEngineFilter := ParamStr(I);
     end
+    else if SameText(LParam, '-isolated') then
+      GIsolated := True
+    else if SameText(LParam, '-row') then
+      GRowOnly := True
     else
       APath := LParam;
     Inc(I);
   end;
   if (GLoops < 1) or (GRuns < 1) then
     raise Exception.Create('-loops and -runs must be greater than zero');
+end;
+
+/// <summary>
+///  Measures AEngine in a new process of this program, that writes the line
+///  of the engine on the same console
+/// </summary>
+procedure MeasureIsolated(const AEngine: TEngine; const APath: string);
+var
+  LCommand: string;
+  LStartup: TStartupInfo;
+  LProcess: TProcessInformation;
+begin
+  LCommand := Format('"%s" "%s" -loops %d -size %d -runs %d -engines %s -row',
+    [ParamStr(0), ExcludeTrailingPathDelimiter(APath), GLoops, GSize, GRuns, AEngine.Name]);
+  UniqueString(LCommand);
+  Flush(Output);
+  FillChar(LStartup, SizeOf(LStartup), 0);
+  LStartup.cb := SizeOf(LStartup);
+  if not CreateProcess(nil, PChar(LCommand), nil, nil, True, 0, nil, nil,
+    LStartup, LProcess) then
+    RaiseLastOSError;
+  try
+    WaitForSingleObject(LProcess.hProcess, INFINITE);
+  finally
+    CloseHandle(LProcess.hThread);
+    CloseHandle(LProcess.hProcess);
+  end;
 end;
 
 procedure Run;
@@ -298,24 +338,34 @@ begin
   ParseParams(LPath);
   if LPath = '' then
   begin
-    Writeln('Usage: BenchmarkConsole <file.svg | folder> [-loops N] [-size N[,N...]] [-runs N] [-engines list]');
+    Writeln('Usage: BenchmarkConsole <file.svg | folder> [-loops N] [-size N[,N...]] [-runs N] [-engines list] [-isolated]');
     Writeln('  -loops N       times every file is loaded and drawn (default 50)');
     Writeln('  -size N[,N...] side in pixels of the drawing (default 128), also a list: 16,24,32');
     Writeln('  -runs N        repetitions of the measure, the best time is kept (default 3)');
     Writeln('  -engines list  comma separated: Image32,Graphics32,Skia,Direct2D,SVGMagic');
+    Writeln('  -isolated      every engine is measured in a process of its own');
     ExitCode := 2;
     Exit;
   end;
   LoadSources(LPath);
+
+  if GRowOnly then
+  begin
+    GSize := GSizes[0];
+    for LEngine in Engines do
+      Measure(LEngine);
+    Exit;
+  end;
 
   for LSizeIndex := 0 to High(GSizes) do
   begin
     GSize := GSizes[LSizeIndex];
     if LSizeIndex > 0 then
       Writeln;
-    Writeln(Format('%s: %d file(s), %d loops, %dx%d pixels, best of %d runs, %s. Times in milliseconds.',
+    Writeln(Format('%s: %d file(s), %d loops, %dx%d pixels, best of %d runs, %s%s. Times in milliseconds.',
       [ExtractFileName(ExcludeTrailingPathDelimiter(LPath)), GFileCount, GLoops,
-       GSize, GSize, GRuns, {$IFDEF WIN64}'Win64'{$ELSE}'Win32'{$ENDIF}]));
+       GSize, GSize, GRuns, {$IFDEF WIN64}'Win64'{$ELSE}'Win32'{$ENDIF},
+       IfThen(GIsolated, ', a process for every engine')]));
     LHeader := Format('%-*s', [NAME_WIDTH, 'Engine']);
     for LStep := Low(TStep) to High(TStep) do
       LHeader := LHeader + Format(' |%*s', [COL_WIDTH - 2, STEP_TITLES[LStep]]);
@@ -323,7 +373,10 @@ begin
     Writeln(LHeader);
     Writeln(StringOfChar('-', Length(LHeader)));
     for LEngine in Engines do
-      Measure(LEngine);
+      if GIsolated then
+        MeasureIsolated(LEngine, LPath)
+      else
+        Measure(LEngine);
   end;
 end;
 

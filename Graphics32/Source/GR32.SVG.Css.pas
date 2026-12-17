@@ -170,6 +170,7 @@ type
 
     procedure Clear;
     procedure ParseCss(const ACssText: UTF8String);
+    procedure AppendCss(const ACssText: UTF8String);
     procedure ApplyToNode(ANode: TSvgNode; const AElementTag: TValuePUtf8Char; const AClassName, AElementId: UTF8String; const ATargetId: UTF8String = ''); overload;
     procedure ApplyToNode(ANode: TSvgNode; const ATargetId: UTF8String = ''); overload;
     procedure ApplyToStop(AParentNode: TSvgNode; const AClassName, AElementId: UTF8String; var StopColor: TSvgColor; var StopOpacity: Single; var ElementColor: TSvgColor);
@@ -179,6 +180,12 @@ type
     property IsEmpty: Boolean read GetIsEmpty;
     property HasTargetRules: Boolean read FHasTargetRules;
   end;
+
+// Strip CSS /* ... */ comments while preserving quoted strings.
+// The TValuePUtf8Char overload returns True if comments were stripped (AResult populated),
+// or False if no '/*' was found (no allocation performed).
+function StripCssComments(const ACssText: TValuePUtf8Char; out AResult: UTF8String): Boolean; overload;
+function StripCssComments(const ACssText: UTF8String): UTF8String; overload;
 
 
 //------------------------------------------------------------------------------
@@ -673,35 +680,123 @@ end;
 
 //------------------------------------------------------------------------------
 
-procedure TSvgCssStyleSheet.ParseCss(const ACssText: UTF8String);
+function StripCssComments(const ACssText: TValuePUtf8Char; out AResult: UTF8String): Boolean;
+var
+  p, pEnd, pOut, pCopyStart: PUtf8Char;
+  Quote: AnsiChar;
+begin
+  if (ACssText.Text = nil) or (ACssText.Len < 2) then
+    Exit(False);
 
-  procedure SkipWhitespaceAndComments(var Value: TValuePUtf8Char);
+  // Fast path: return False without allocation if no '/*' is present
+  p := ACssText.Text;
+  pEnd := p + ACssText.Len;
+  while (p < pEnd - 1) do
   begin
-    // Strip C-style comments: /* ... */
+    if (p^ = '/') and (p[1] = '*') then
+      Break;
+    Inc(p);
+  end;
+  if (p >= pEnd - 1) then
+    Exit(False);
 
+  // Slow path: strip /* ... */ comments while preserving quoted strings
+  SetLength(AResult, ACssText.Len);
+  pOut := PUtf8Char(AResult);
+  p := ACssText.Text;
+  pCopyStart := p;
+  Quote := #0;
+
+  while (p < pEnd) do
+  begin
+    if (Quote <> #0) then
+    begin
+      if (p^ = '\') and (p + 1 < pEnd) then
+        Inc(p, 2)
+      else
+      begin
+        if (p^ = Quote) then
+          Quote := #0;
+        Inc(p);
+      end;
+    end else
+    if (p^ = '''') or (p^ = '"') then
+    begin
+      Quote := p^;
+      Inc(p);
+    end else
+    if (p^ = '/') and (p + 1 < pEnd) and (p[1] = '*') then
+    begin
+      if (p > pCopyStart) then
+      begin
+        Move(pCopyStart^, pOut^, p - pCopyStart);
+        Inc(pOut, p - pCopyStart);
+      end;
+
+      Inc(p, 2);
+      while (p < pEnd) do
+      begin
+        if (p^ = '*') and (p + 1 < pEnd) and (p[1] = '/') then
+        begin
+          Inc(p, 2);
+          Break;
+        end;
+        Inc(p);
+      end;
+
+      pCopyStart := p;
+    end else
+      Inc(p);
+  end;
+
+  if (p > pCopyStart) then
+  begin
+    Move(pCopyStart^, pOut^, p - pCopyStart);
+    Inc(pOut, p - pCopyStart);
+  end;
+
+  SetLength(AResult, pOut - PUtf8Char(AResult));
+  Result := True;
+end;
+
+function StripCssComments(const ACssText: UTF8String): UTF8String;
+begin
+  if not StripCssComments(TValuePUtf8Char.FromString(ACssText), Result) then
+    Result := ACssText;
+end;
+
+//------------------------------------------------------------------------------
+
+procedure TSvgCssStyleSheet.ParseCss(const ACssText: UTF8String);
+begin
+  Clear;
+  AppendCss(ACssText);
+end;
+
+procedure TSvgCssStyleSheet.AppendCss(const ACssText: UTF8String);
+
+  procedure SkipTopLevelTokens(var Value: TValuePUtf8Char);
+  begin
+    // At the top level of a CSS stylesheet, whitespace and HTML comment
+    // delimiters CDO ("<!--") and CDC ("-->") are ignored (CSS Syntax Level 3).
     while (Value.Len > 0) do
     begin
       Value.Trim;
 
-      if (Value.Len >= 2) and (Value.Text^ = '/') and (Value.Text[1] = '*') then
-      begin
-        Value.Skip(2);
-
-        while (Value.Len > 0) do
-        begin
-          if (Value.Len >= 2) and (Value.Text^ = '*') and (Value.Text[1] = '/') then
-          begin
-            Value.Skip(2);
-            break;
-          end;
-          Value.Skip(1);
-        end;
-      end else
-        break;
+      if (Value.Len >= 4) and (Value.Text^ = '<') and (Value.Text[1] = '!') and
+         (Value.Text[2] = '-') and (Value.Text[3] = '-') then
+        Value.Skip(4)
+      else
+      if (Value.Len >= 3) and (Value.Text^ = '-') and (Value.Text[1] = '-') and
+         (Value.Text[2] = '>') then
+        Value.Skip(3)
+      else
+        Break;
     end;
   end;
 
 var
+  CleanCss: UTF8String;
   Value: TValuePUtf8Char;
   SelectorList: TValuePUtf8Char;
   DeclarationBlock: TValuePUtf8Char;
@@ -713,16 +808,18 @@ var
   Properties: TArray<TSvgCssProperty>;
   PropCount, SelCount, i: Integer;
 begin
-  Clear;
+  if (ACssText = '') then
+    Exit;
 
-  Value := TValuePUtf8Char.FromString(ACssText);
+  CleanCss := StripCssComments(ACssText);
+  Value := TValuePUtf8Char.FromString(CleanCss);
 
   (*
   ** StyleSheet = { Rule } ;
   *)
   while True do
   begin
-    SkipWhitespaceAndComments(Value);
+    SkipTopLevelTokens(Value);
     if (Value.Len = 0) then
       break;
 
@@ -731,7 +828,8 @@ begin
     *)
     // Find SelectorList
     SelectorList := Value.Split('{', True);
-    SkipWhitespaceAndComments(SelectorList);
+    SelectorList.Trim;
+    SelectorList.TrimEnd;
     if (SelectorList.Len = 0) then
       break; // Missing '{'; No more SelectorLists; We're done
 
@@ -745,7 +843,7 @@ begin
     SelCount := 0;
     while (SelectorList.Len > 0) do
     begin
-      SkipWhitespaceAndComments(SelectorList);
+      SelectorList.Trim;
       if (SelectorList.Len = 0) then
         break;
 
@@ -779,12 +877,12 @@ begin
     PropCount := 0;
     while (DeclarationBlock.Len > 0) do
     begin
-      SkipWhitespaceAndComments(DeclarationBlock);
+      DeclarationBlock.Trim;
       if (DeclarationBlock.Len = 0) then
         Break;
 
       Declaration := DeclarationBlock.Split(';', True);
-      SkipWhitespaceAndComments(Declaration);
+      Declaration.Trim;
       Declaration.TrimEnd;
       if (Declaration.Len = 0) then
         Continue;
@@ -911,18 +1009,35 @@ procedure TSvgCssStyleSheet.ApplyToStop(AParentNode: TSvgNode; const AClassName,
   var
     CssStopTag: TSvgStopTagKeyword;
     CssN: Single;
+    Val: TValuePUtf8Char;
   begin
     if SvgStopTagLookup(AName, CssStopTag) then
       case CssStopTag of
         stopTagStopColor:
-          StopColor := TSvgColor.Parse(AValue);
+          begin
+            Val := AValue;
+            Val.Trim;
+            Val.TrimEnd;
+            if Val.CompareText('inherit') then
+              StopColor := AParentNode.StopColor
+            else
+              StopColor := TSvgColor.Parse(Val);
+          end;
 
         stopTagStopOpacity:
           if AValue.TryToPercent(CssN) then
             StopOpacity := EnsureRange(CssN, 0.0, 1.0);
 
         stopTagColor:
-          ElementColor := TSvgColor.Parse(AValue);
+          begin
+            Val := AValue;
+            Val.Trim;
+            Val.TrimEnd;
+            if Val.CompareText('inherit') then
+              ElementColor := TSvgColor.Unset
+            else
+              ElementColor := TSvgColor.Parse(Val);
+          end;
       end;
   end;
 

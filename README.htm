@@ -305,7 +305,7 @@ pre.mermaid{
 <p>As you can see, the engines perform differently depending on the icons and their complexity. The two native Delphi engines, Image32 and Graphics32, are the fastest on average at the typical sizes of the icons: Graphics32 is the fastest in most of the cases, Image32 is faster to draw the most complex icons at the bigger sizes. Changing the FixedColor or the GrayScale of an icon already loaded costs nothing with Graphics32, while Image32 has to parse the SVG again.</p>
 <p><sup>(1)</sup>Notice that Direct2D does not render the blur effect (that is always slow to calculate) contained in many Papirus icons: this is the reason of its “fast” performance at the bigger sizes.</p>
 <p><sup>(2)</sup>Skia4Delphi and SVGMagic do not draw the playing cards at all, so their times are not comparable.</p>
-<p>You can repeat the measure on your icons, at the sizes you need: <code>BenchmarkConsole &lt;file.svg | folder&gt; -size 16,24,32,48,64,128</code>.</p>
+<p>You can repeat the measure on your icons, at the sizes you need: <code>BenchmarkConsole &lt;file.svg | folder&gt; -size 16,24,32,48,64,128</code>. With <code>-isolated</code> every engine is measured in a process of its own, so that it cannot influence the times of the others.</p>
 <p><strong>Sample image of VCL version</strong></p>
 <p><img src="./Demo/Images/Sample.jpg" alt="Sample.jpg" /></p>
 <p><strong>Sample image of FMX (Windows) version</strong></p>
@@ -335,6 +335,11 @@ Notice that those components are “specific” of SVGMagic Library, because the
 <p><img src="./Demo/Images/SupportingDelphi.jpg" alt="Delphi 13 Support" /></p>
 <p>Related links: <a href="https://www.embarcadero.com">embarcadero.com</a> - <a href="https://learndelphi.org">learndelphi.org</a></p>
 <h3 id="release-notes">RELEASE NOTES</h3>
+<p>17 Dec 2026 - version 4.9.2</p>
+<ul>
+<li>Aligned to Graphics32 of 16 Dec 2026: better SVG support for text (text-decoration, rotated glyphs), CSS (comments, more than one style block), fill and stroke “inherit”, clipping of markers</li>
+<li>BenchmarkConsole demo: new “-isolated” option, that measures every engine in a process of its own, so that an engine cannot influence the times of the others (suggested by Anders Melander)</li>
+</ul>
 <p>14 Dec 2026 - version 4.9.1</p>
 <ul>
 <li>Fixed SVGMagic engine: the icons were drawn on a white background instead of a transparent one (issue #368)</li>
